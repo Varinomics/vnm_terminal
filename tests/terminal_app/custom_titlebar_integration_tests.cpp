@@ -1007,12 +1007,15 @@ bool test_custom_titlebar_geometry()
             close_button->property("pressed_color").value<QColor>() ==
                 control_palette.close_pressed,
         "typed control palette reaches close-button states");
+    auto* const minimize_icon_slot = minimize_button == nullptr
+        ? nullptr
+        : minimize_button->property("contentItem").value<QQuickItem*>();
     QQuickItem* const minimize_icon = find_item_of_type_recursive(
-        minimize_button,
-        "QQuickCanvasItem");
+        minimize_icon_slot,
+        "QQuickRectangle");
     ok &= check(
         minimize_icon != nullptr &&
-            minimize_icon->property("stroke_color").value<QColor>() ==
+            minimize_icon->property("color").value<QColor>() ==
                 control_palette.icon,
         "typed control palette reaches native-control glyphs");
 
