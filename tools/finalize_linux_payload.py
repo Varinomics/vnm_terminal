@@ -57,6 +57,17 @@ def finalize_payload(payload):
         raise RuntimeError("Expected one deployed vnm_terminal library directory")
     runtime = runtime_directories[0]
 
+    # The standalone app selects Basic. Qt's scanner also follows the optional
+    # Controls styles; linuxdeploy can copy their libraries to usr/lib as well.
+    for style in ("FluentWinUI3", "Fusion", "Imagine", "Material", "Universal"):
+        module = runtime / "qml/QtQuick/Controls" / style
+        if module.is_dir():
+            shutil.rmtree(module)
+        for directory in (runtime, prefix / "lib"):
+            for library in (f"libQt6QuickControls2{style}", f"libQt6QuickControls2{style}StyleImpl"):
+                for path in directory.glob(f"{library}.so*"):
+                    path.unlink()
+
     # linuxdeploy copies Qt/ICU to usr/lib and rewrites the app RUNPATH there.
     # qt.conf and the deployed plugins still use the original runtime directory.
     # Preserve both paths, sharing bytes only when the existing SONAME target is
