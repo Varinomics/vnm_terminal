@@ -465,10 +465,13 @@ else()
 endif()
 
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    vnm_fonts_embed_subset(vnm_terminal
-        UbuntuSansMonoDerivativeVnm-Regular.ttf
-        FontAwesome.otf
-        FontAwesome7Free-Solid.otf)
+    get_target_property(vnm_terminal_fonts_type vnm::fonts TYPE)
+    if(vnm_terminal_fonts_type STREQUAL "STATIC_LIBRARY")
+        vnm_fonts_embed_subset(vnm_terminal
+            UbuntuSansMonoDerivativeVnm-Regular.ttf
+            FontAwesome.otf
+            FontAwesome7Free-Solid.otf)
+    endif()
 endif()
 
 # Keep scripts usable from the build tree and from copied macOS bundles even
