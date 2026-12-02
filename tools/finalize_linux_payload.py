@@ -41,13 +41,13 @@ def finalize_payload(payload):
         raise RuntimeError(f"Missing owned executable: {executable}")
     subprocess.run(["strip", "--strip-unneeded", str(executable)], check=True)
 
-    # The fonts are linked into the executable. This install target also exports
-    # its SDK archive, which has no role in a runtime package.
+    # The installed SDK also serves consumers that read font files directly.
+    # The terminal reads its embedded faces; their notices stay in share/doc.
     for archive in prefix.glob("lib*/**/libvnm_fonts.a"):
         archive.unlink()
-    font_headers = prefix / "include/vnm_fonts"
-    if font_headers.is_dir():
-        shutil.rmtree(font_headers)
+    for directory in (prefix / "include/vnm_fonts", prefix / "share/vnm_fonts/fonts"):
+        if directory.is_dir():
+            shutil.rmtree(directory)
     for font_exports in prefix.glob("lib*/**/cmake/vnm_fonts"):
         shutil.rmtree(font_exports)
 
