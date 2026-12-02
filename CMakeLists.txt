@@ -466,7 +466,8 @@ endif()
 
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     get_target_property(vnm_terminal_fonts_type vnm::fonts TYPE)
-    if(vnm_terminal_fonts_type STREQUAL "STATIC_LIBRARY")
+    # Older providers embed their full font catalog in the static library.
+    if(vnm_terminal_fonts_type STREQUAL "STATIC_LIBRARY" AND COMMAND vnm_fonts_embed_subset)
         vnm_fonts_embed_subset(vnm_terminal
             UbuntuSansMonoDerivativeVnm-Regular.ttf
             FontAwesome.otf
