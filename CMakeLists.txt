@@ -464,6 +464,13 @@ else()
     )
 endif()
 
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    vnm_fonts_embed_subset(vnm_terminal
+        UbuntuSansMonoDerivativeVnm-Regular.ttf
+        FontAwesome.otf
+        FontAwesome7Free-Solid.otf)
+endif()
+
 # Keep scripts usable from the build tree and from copied macOS bundles even
 # when only their templates changed and the application does not need relinking.
 if(APPLE)
