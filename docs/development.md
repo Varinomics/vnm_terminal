@@ -73,6 +73,35 @@ generated `.qmlc` disk caches. Child commands retain the caller's original
 environment. Embedding hosts must apply this policy themselves; the libraries
 do not modify their host's environment.
 
+## Installed shell discovery
+
+Link `vnm_terminal::vnm_terminal_default_shell` and include
+`<vnm_terminal/shell_discovery.h>` to obtain the host's interactive shells.
+`discover_shells(captured_environment)` returns stable IDs, display names,
+shell families, separated argv, and shell-specific environment overrides.
+Run discovery outside the GUI thread: Windows installation checks may start
+bounded version probes. Keep the executable paths on the host; a remote menu
+needs only the IDs and display names.
+
+Windows discovery prefers stable PowerShell Core installations, falls back to
+Windows PowerShell, and finds CMD and verified Git Bash installations. POSIX
+discovery starts with the account shell and includes available shells from PATH
+and `/etc/shells`, preserving invocation symlinks and macOS login-shell arguments.
+
+`discover_shell_candidates()` shares this enumeration without starting native
+version probes. Synchronous script-runner editors use its `search_path` scope
+to honor the launcher's captured PATH without account-shell or OS fallbacks.
+Resolve relative PATH entries against the selected launch directory first.
+Remote hosts and automatic launcher catalogs use verified `discover_shells()`.
+
+Hosts that only need shell discovery can add the `shells` subdirectory directly
+without configuring the terminal application or its Qt Quick dependencies:
+
+```cmake
+add_subdirectory(path/to/vnm_terminal/shells terminal-shells)
+target_link_libraries(host PRIVATE vnm_terminal::vnm_terminal_default_shell)
+```
+
 ## Clipboard integration for hosted Windows terminals
 
 Link `vnm_terminal::vnm_terminal_app_support`, include
