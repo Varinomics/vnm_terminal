@@ -282,22 +282,10 @@ if(WIN32)
     endif()
 endif()
 
-add_library(vnm_terminal_default_shell STATIC
-    include/vnm_terminal/default_shell.h
-    src/default_shell.cpp
-)
-add_library(
-    vnm_terminal::vnm_terminal_default_shell
-    ALIAS vnm_terminal_default_shell)
-target_include_directories(vnm_terminal_default_shell PUBLIC
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
-    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
-)
-target_link_libraries(vnm_terminal_default_shell PUBLIC Qt6::Core)
+add_subdirectory(shells)
 
 if(MSVC)
     target_compile_options(vnm_terminal_app_support PRIVATE /FS)
-    target_compile_options(vnm_terminal_default_shell PRIVATE /FS)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)
@@ -338,8 +326,12 @@ if(PROJECT_IS_TOP_LEVEL)
     )
     install(FILES ${vnm_terminal_app_support_headers}
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/vnm_terminal/app_support")
-    install(FILES include/vnm_terminal/default_shell.h
+    install(FILES
+        include/vnm_terminal/default_shell.h
+        include/vnm_terminal/shell_discovery.h
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/vnm_terminal")
+    install(FILES include/vnm_terminal/internal/shell_discovery.h
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/vnm_terminal/internal")
     install(DIRECTORY
         "${vnm_terminal_qml_chrome_source_dir}/include/vnm_qml_chrome"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

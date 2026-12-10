@@ -592,6 +592,8 @@ target_link_libraries(vnm_terminal_default_shell_tests PRIVATE
 )
 vnm_terminal_add_target_test(vnm_terminal_default_shell_tests)
 
+add_subdirectory(shell_discovery)
+
 add_executable(vnm_terminal_public_header_closure
     terminal_app/public_header_closure.cpp
 )
