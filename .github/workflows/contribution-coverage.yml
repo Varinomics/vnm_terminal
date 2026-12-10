@@ -10,6 +10,8 @@ on:
     types: [completed]
   push:
     branches: [contribution-records]
+  schedule:
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:
       pull_request:
