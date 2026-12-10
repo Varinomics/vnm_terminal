@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generation": 1,
+  "generation": 2,
   "repository_id": 1245712579,
   "custodians": [
     20025756
@@ -33,5 +33,11 @@
     "exceptions": [],
     "invalid_receipts": [],
     "authority_endings": []
+  },
+  "shared_signing": {
+    "schema_version": 1,
+    "scope_id": "varinomics-projects-v1.2",
+    "role": "adopter",
+    "source_repository_id": 1245772346
   }
 }
