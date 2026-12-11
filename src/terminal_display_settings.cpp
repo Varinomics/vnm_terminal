@@ -1,3 +1,4 @@
+#include "vnm_terminal/internal/terminal_history_ring.h"
 #include "vnm_terminal/app_support/terminal_display_settings.h"
 
 #include "terminal_settings_fields.h"
@@ -9,6 +10,7 @@
 #include <QLatin1String>
 #include <QMetaType>
 #include <QSettings>
+#include <QScopeGuard>
 
 #include <cmath>
 #include <type_traits>
@@ -78,11 +80,11 @@ bool settings_values_valid(const QVariantMap& changes, bool snapshot)
             else
             if (key == QStringLiteral("scrollback_buffer_size_mib")) {
                 minimum = static_cast<double>(
-                    (VNM_TerminalSurface::minimum_retained_history_capacity_bytes() +
+                    (vnm_terminal::internal::k_terminal_min_retained_history_capacity_bytes +
                         1024U * 1024U - 1U) /
                     (1024U * 1024U));
                 maximum = static_cast<double>(
-                    VNM_TerminalSurface::maximum_retained_history_capacity_bytes() /
+                    vnm_terminal::internal::k_terminal_max_retained_history_capacity_bytes /
                     (1024U * 1024U));
             }
             else {
@@ -99,6 +101,17 @@ bool settings_values_valid(const QVariantMap& changes, bool snapshot)
         }
     }
     return true;
+}
+
+Terminal_settings_snapshot load_scoped_settings(
+    QSettings* store, Terminal_settings_snapshot defaults, const QString& group)
+{
+    if (!store) {
+        return defaults;
+    }
+    store->beginGroup(group);
+    const auto restore_group = qScopeGuard([store] { store->endGroup(); });
+    return load_terminal_settings_snapshot(*store, std::move(defaults));
 }
 
 Terminal_settings_snapshot settings_snapshot(
@@ -156,14 +169,16 @@ QVariantMap terminal_settings_payload(const Terminal_settings_snapshot& settings
 }
 
 Terminal_display_settings::Terminal_display_settings(
-    bool dark_mode, QSettings* store, Terminal_settings_snapshot defaults)
+    bool dark_mode, QSettings* store, Terminal_settings_snapshot defaults, QString settings_group)
 :
     m_store(store),
-    m_values(terminal_settings_payload(
-        store ? load_terminal_settings_snapshot(*store, std::move(defaults)) : std::move(defaults))),
+    m_settings_group(std::move(settings_group)),
+    m_values(terminal_settings_payload(load_scoped_settings(store, std::move(defaults), m_settings_group))),
     m_dark_mode(dark_mode)
 {
     if (store) {
+        store->beginGroup(m_settings_group);
+        const auto restore_group = qScopeGuard([store] { store->endGroup(); });
         m_dark_invert_brightness = store->value(
             QLatin1String(k_appearance_invert_brightness_dark),
             m_dark_invert_brightness).toBool();
@@ -211,6 +226,14 @@ bool Terminal_display_settings::apply_changes(const QVariantMap& changes, bool s
     if (!terminal_settings_changes_valid(changes)) {
         return false;
     }
+    if (m_store) {
+        m_store->beginGroup(m_settings_group);
+    }
+    const auto restore_group = qScopeGuard([this] {
+        if (m_store) {
+            m_store->endGroup();
+        }
+    });
     const QVariantMap previous    = m_values;
     const QString previous_dark  = m_dark_scheme;
     const QString previous_light = m_light_scheme;

@@ -1,3 +1,4 @@
+#include "vnm_terminal/internal/terminal_history_ring.h"
 #include "vnm_terminal/app_support/terminal_settings_model.h"
 
 #include "vnm_terminal/app_support/terminal_display_settings.h"
@@ -7,6 +8,7 @@
 #include <QLatin1String>
 
 #include <cstddef>
+#include <utility>
 
 namespace vnm_terminal::terminal_app {
 
@@ -49,11 +51,14 @@ Terminal_settings_model::Terminal_settings_model(QObject* parent)
 :
     QQmlPropertyMap(this, parent)
 {
+    for (const auto& name : k_setting_names) {
+        m_editable_settings.append(QString::fromLatin1(name.key));
+    }
     insert(QStringLiteral("minimumScrollbackBufferSizeMiB"), static_cast<int>(
-        (VNM_TerminalSurface::minimum_retained_history_capacity_bytes() +
+        (vnm_terminal::internal::k_terminal_min_retained_history_capacity_bytes +
             k_bytes_per_mib - 1U) / k_bytes_per_mib));
     insert(QStringLiteral("maximumScrollbackBufferSizeMiB"), static_cast<int>(
-        VNM_TerminalSurface::maximum_retained_history_capacity_bytes() / k_bytes_per_mib));
+        vnm_terminal::internal::k_terminal_max_retained_history_capacity_bytes / k_bytes_per_mib));
     set_values(terminal_settings_payload(Terminal_settings_snapshot{}));
     freeze();
 
@@ -69,7 +74,7 @@ Terminal_settings_model::Terminal_settings_model(QObject* parent)
         {
             const QString key = setting_key(property);
             const QVariantMap changes{{key, value}};
-            if (!key.isEmpty() && value != m_values.value(property) &&
+            if (setting_editable(key) && value != m_values.value(property) &&
                 terminal_settings_changes_valid(changes))
             {
                 emit changes_requested(changes);
@@ -84,7 +89,7 @@ void Terminal_settings_model::set_values(const QVariantMap& values)
         const QString key = QString::fromLatin1(name.key);
         const QVariant fallback = key == QStringLiteral("scrollback_buffer_size_mib")
             ? QVariant(static_cast<int>(
-                  VNM_TerminalSurface::default_retained_history_capacity_bytes() / k_bytes_per_mib))
+                  vnm_terminal::internal::k_terminal_default_retained_history_capacity_bytes / k_bytes_per_mib))
             : defaults.value(key);
         const QString property = QString::fromLatin1(name.property);
         const QVariant value   = values.value(key, fallback);
@@ -96,7 +101,7 @@ void Terminal_settings_model::set_values(const QVariantMap& values)
 void Terminal_settings_model::request_font_family(const QString& family)
 {
     const QVariantMap changes{{QStringLiteral("font_family"), family}};
-    if (terminal_settings_changes_valid(changes)) {
+    if (setting_editable(QStringLiteral("font_family")) && terminal_settings_changes_valid(changes)) {
         emit changes_requested(changes);
     }
 }
@@ -104,10 +109,51 @@ void Terminal_settings_model::request_font_family(const QString& family)
 QVariant Terminal_settings_model::updateValue(const QString& property, const QVariant& input)
 {
     const QString key = setting_key(property);
-    if (key.isEmpty() || !terminal_settings_changes_valid({{key, input}})) {
+    if (!setting_editable(key) || !terminal_settings_changes_valid({{key, input}})) {
         return value(property);
     }
     return input;
+}
+
+void Terminal_settings_model::set_editable_settings(QStringList keys)
+{
+    keys.removeDuplicates();
+    if (m_editable_settings != keys) {
+        m_editable_settings = std::move(keys);
+        emit capabilities_changed();
+    }
+}
+
+QStringList Terminal_settings_model::editable_settings() const { return m_editable_settings; }
+bool Terminal_settings_model::setting_editable(const QString& key) const
+{
+    return !key.isEmpty() && m_editable_settings.contains(key);
+}
+
+void Terminal_settings_model::set_color_scheme_inheritance(bool available, bool inherited)
+{
+    if (m_color_scheme_inheritance_available != available) {
+        m_color_scheme_inheritance_available = available;
+        emit capabilities_changed();
+    }
+    if (m_color_scheme_inherited != inherited) {
+        m_color_scheme_inherited = inherited;
+        emit inheritance_changed();
+    }
+}
+
+bool Terminal_settings_model::color_scheme_inheritance_available() const
+{
+    return m_color_scheme_inheritance_available;
+}
+
+bool Terminal_settings_model::color_scheme_inherited() const { return m_color_scheme_inherited; }
+
+void Terminal_settings_model::request_color_scheme_inheritance(bool inherited)
+{
+    if (m_color_scheme_inheritance_available) {
+        emit color_scheme_inheritance_requested(inherited);
+    }
 }
 
 QStringList Terminal_settings_model::available_color_schemes() const

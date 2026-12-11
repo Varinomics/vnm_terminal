@@ -5,7 +5,7 @@
 
 #include "qml_component_error_string.h"
 
-#include "vnm_terminal/vnm_terminal_surface.h"
+#include "vnm_terminal/app_support/terminal_search_model.h"
 
 #include "vnm_qml_chrome/vnm_qml_chrome_runtime.h"
 
@@ -13,6 +13,9 @@
 
 #include <QCoreApplication>
 #include <QFont>
+#include <QEvent>
+#include <QGuiApplication>
+#include <QInputMethod>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QQmlComponent>
@@ -20,8 +23,11 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSignalBlocker>
 #include <QUrl>
 #include <QVariant>
+
+#include <utility>
 
 // Search can be used without constructing the terminal's chrome or settings.
 extern int qInitResources_qmlcache_vnm_terminal_app_support();
@@ -29,15 +35,44 @@ extern int qInitResources_qmlcache_vnm_terminal_app_support();
 namespace vnm_terminal::terminal_app {
 
 Terminal_search_bar::Terminal_search_bar(
-    QQmlEngine&          engine,
-    QQuickWindow&        window,
-    VNM_TerminalSurface& surface)
+    QQmlEngine& engine, QQuickWindow& window,
+    QQuickItem& presentation, Terminal_search_model& model)
 :
-    QObject(nullptr),
-    m_window(&window),
-    m_surface(&surface),
-    m_context(std::make_unique<QQmlContext>(engine.rootContext()))
+    QObject(nullptr)
 {
+    initialize(engine, window, presentation, model);
+}
+
+Terminal_search_bar::Terminal_search_bar(
+    QQmlEngine& engine, QQuickWindow& window,
+    QQuickItem& presentation, QQuickItem& viewport, Terminal_search_model& model)
+:
+    QObject(nullptr)
+{
+    initialize(engine, window, presentation, model, &viewport);
+}
+
+void Terminal_search_bar::initialize(
+    QQmlEngine& engine, QQuickWindow& window,
+    QQuickItem& presentation, Terminal_search_model& model, QQuickItem* viewport)
+{
+    m_window = &window;
+    m_surface = &presentation;
+    m_viewport = viewport;
+    m_embedded_viewport = viewport != nullptr;
+    m_model = &model;
+    if (viewport != nullptr) {
+        if (viewport->window() != &window) {
+            m_error_string = QStringLiteral("terminal search viewport belongs to a different window");
+            return;
+        }
+        observe_viewport();
+        // Custom item transforms can change without an x/y signal. Observe
+        // the existing scene update; this does not schedule another frame.
+        connect(&window, &QQuickWindow::afterAnimating,
+            this, &Terminal_search_bar::refresh_viewport_bounds);
+    }
+    m_context = std::make_unique<QQmlContext>(engine.rootContext());
     if (!vnm_init_qml_chrome_runtime(engine)) {
         m_error_string = QStringLiteral("failed to initialize vnm_qml_chrome runtime");
         return;
@@ -56,8 +91,9 @@ Terminal_search_bar::Terminal_search_bar(
     }
     m_icon_font_family = icon_font.family;
 
-    m_context->setContextProperty(QStringLiteral("terminalSurface"), &surface);
+    m_context->setContextProperty(QStringLiteral("terminalSurface"), &presentation);
     m_context->setContextProperty(QStringLiteral("searchBar"), this);
+    m_context->setContextProperty(QStringLiteral("terminalSearch"), &model);
 
     QQmlComponent component(&engine);
     qInitResources_qmlcache_vnm_terminal_app_support();
@@ -92,11 +128,11 @@ Terminal_search_bar::Terminal_search_bar(
         return;
     }
 
-    m_root_item->setParentItem(window.contentItem());
+    m_root_item->setParentItem(viewport != nullptr ? viewport : window.contentItem());
     m_root_item->setZ(11000.0);
     QObject::connect(
-        &surface,
-        &VNM_TerminalSurface::search_changed,
+        &model,
+        &Terminal_search_model::changed,
         this,
         &Terminal_search_bar::result_text_changed);
     QObject::connect(
@@ -107,6 +143,67 @@ Terminal_search_bar::Terminal_search_bar(
 }
 
 Terminal_search_bar::~Terminal_search_bar() = default;
+
+void Terminal_search_bar::observe_viewport()
+{
+    for (const auto& connection : std::as_const(m_viewport_connections)) {
+        disconnect(connection);
+    }
+    m_viewport_connections.clear();
+    for (auto* item = m_viewport.data(); item != nullptr; item = item->parentItem()) {
+        const auto refresh = [this] { refresh_viewport_bounds(); };
+        m_viewport_connections.append(connect(item, &QQuickItem::xChanged, this, refresh));
+        m_viewport_connections.append(connect(item, &QQuickItem::yChanged, this, refresh));
+        m_viewport_connections.append(connect(item, &QQuickItem::widthChanged, this, refresh));
+        m_viewport_connections.append(connect(item, &QQuickItem::heightChanged, this, refresh));
+        m_viewport_connections.append(connect(item, &QQuickItem::scaleChanged, this, refresh));
+        m_viewport_connections.append(connect(item, &QQuickItem::rotationChanged, this, refresh));
+        m_viewport_connections.append(connect(item, &QQuickItem::transformOriginChanged, this, refresh));
+        m_viewport_connections.append(connect(item, &QQuickItem::clipChanged, this, refresh));
+        m_viewport_connections.append(connect(item, &QQuickItem::visibleChanged, this, refresh));
+        m_viewport_connections.append(connect(item, &QQuickItem::parentChanged,
+            this, [this] { observe_viewport(); }));
+    }
+    if (m_viewport != nullptr) {
+        m_viewport_connections.append(connect(m_viewport, &QObject::destroyed, this, [this] {
+            m_viewport.clear();
+            refresh_viewport_bounds();
+        }));
+    }
+    refresh_viewport_bounds();
+}
+
+void Terminal_search_bar::refresh_viewport_bounds()
+{
+    QRectF bounds;
+    if (m_viewport != nullptr && m_window != nullptr && m_viewport->window() == m_window) {
+        bounds = m_viewport->boundingRect();
+        for (auto* item = m_viewport.data(); item != nullptr; item = item->parentItem()) {
+            if (!item->isVisible()) {
+                bounds = {};
+                break;
+            }
+            if (item->clip() || item == m_window->contentItem()) {
+                bounds = bounds.intersected(item->mapRectToItem(m_viewport, item->boundingRect()));
+            }
+        }
+    }
+    if (m_viewport_bounds == bounds) {
+        return;
+    }
+    m_viewport_bounds = bounds;
+    emit viewport_bounds_changed();
+}
+
+bool Terminal_search_bar::embedded_viewport() const
+{
+    return m_embedded_viewport;
+}
+
+QRectF Terminal_search_bar::viewport_bounds() const
+{
+    return m_viewport_bounds;
+}
 
 bool Terminal_search_bar::is_valid() const
 {
@@ -133,23 +230,26 @@ QString Terminal_search_bar::icon_font_family() const
 
 QString Terminal_search_bar::result_text() const
 {
-    if (m_surface == nullptr) {
+    if (m_model == nullptr) {
         return {};
     }
+    if (m_model->request_pending()) {
+        return QStringLiteral("Updating...");
+    }
 
-    switch (m_surface->search_result_state()) {
-        case VNM_TerminalSurface::Search_result_state::INACTIVE:
+    switch (m_model->result_state()) {
+        case Terminal_search_model::Result_state::INACTIVE:
             return {};
-        case VNM_TerminalSurface::Search_result_state::SOURCE_UNAVAILABLE:
+        case Terminal_search_model::Result_state::SOURCE_UNAVAILABLE:
             return QStringLiteral("Unavailable");
-        case VNM_TerminalSurface::Search_result_state::SEARCHING:
+        case Terminal_search_model::Result_state::SEARCHING:
             return QStringLiteral("Searching...");
-        case VNM_TerminalSurface::Search_result_state::NO_MATCH:
+        case Terminal_search_model::Result_state::NO_MATCH:
             return QStringLiteral("No matches");
-        case VNM_TerminalSurface::Search_result_state::MATCH:
+        case Terminal_search_model::Result_state::MATCH:
             return QStringLiteral("%1 of %2")
-                .arg(m_surface->current_search_match())
-                .arg(m_surface->search_match_count());
+                .arg(m_model->current_match())
+                .arg(m_model->match_count());
         default:
             return {};
     }
@@ -239,11 +339,11 @@ void Terminal_search_bar::send_key_release(
 
 void Terminal_search_bar::show_search()
 {
-    if (m_root_item == nullptr || m_query_item == nullptr || m_surface == nullptr) {
+    if (m_root_item == nullptr || m_query_item == nullptr || m_surface == nullptr || m_model == nullptr) {
         return;
     }
 
-    m_root_item->setProperty("query_text", m_surface->search_query());
+    m_root_item->setProperty("query_text", m_model->query());
     if (!m_root_item->isVisible()) {
         m_root_item->setVisible(true);
         emit visibility_changed(true);
@@ -259,8 +359,10 @@ void Terminal_search_bar::dismiss_search()
         return;
     }
 
+    if (m_model != nullptr) {
+        m_model->clear_search();
+    }
     if (m_surface != nullptr) {
-        m_surface->clear_search();
         m_surface->forceActiveFocus(Qt::ShortcutFocusReason);
     }
     if (m_root_item->isVisible()) {
@@ -269,9 +371,36 @@ void Terminal_search_bar::dismiss_search()
     }
 }
 
+void Terminal_search_bar::restore_query()
+{
+    if (m_root_item && m_model) {
+        m_root_item->setProperty("query_text", m_model->query());
+    }
+}
+
+void Terminal_search_bar::retire_search()
+{
+    if (m_query_item != nullptr) {
+        // Reset before focus leaves the old query. A native input method must
+        // discard its composition rather than commit it into another target.
+        const QSignalBlocker blocker(m_query_item);
+        if (m_query_item->hasActiveFocus()) {
+            QGuiApplication::inputMethod()->reset();
+        }
+        QInputMethodEvent reset;
+        QCoreApplication::sendEvent(m_query_item, &reset);
+        m_query_item->setFocus(false);
+        m_query_item->setProperty("text", m_model != nullptr ? m_model->query() : QString{});
+    }
+    if (m_root_item && m_root_item->isVisible()) {
+        m_root_item->setVisible(false);
+        emit visibility_changed(false);
+    }
+}
+
 bool Terminal_search_bar::apply_shortcut(int key, Qt::KeyboardModifiers modifiers)
 {
-    if (m_surface == nullptr) {
+    if (m_model == nullptr) {
         return false;
     }
 
@@ -279,7 +408,7 @@ bool Terminal_search_bar::apply_shortcut(int key, Qt::KeyboardModifiers modifier
         key,
         modifiers,
         is_visible(),
-        !m_surface->search_query().isEmpty());
+        !m_model->query().isEmpty());
     apply_shortcut_action(action);
     return action != Search_shortcut_action::NONE;
 }
@@ -291,13 +420,13 @@ void Terminal_search_bar::apply_shortcut_action(Search_shortcut_action action)
             show_search();
             return;
         case Search_shortcut_action::NEXT:
-            if (m_surface != nullptr) {
-                (void)m_surface->search_next();
+            if (m_model != nullptr) {
+                m_model->search_next();
             }
             return;
         case Search_shortcut_action::PREVIOUS:
-            if (m_surface != nullptr) {
-                (void)m_surface->search_previous();
+            if (m_model != nullptr) {
+                m_model->search_previous();
             }
             return;
         case Search_shortcut_action::DISMISS:
@@ -307,6 +436,32 @@ void Terminal_search_bar::apply_shortcut_action(Search_shortcut_action action)
         default:
             return;
     }
+}
+
+void Terminal_search_bar::install_shortcuts()
+{
+    if (m_window) {
+        m_window->installEventFilter(this);
+    }
+}
+
+bool Terminal_search_bar::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched != m_window || event->type() != QEvent::KeyPress || !m_window) {
+        return false;
+    }
+    bool within_presentation = false;
+    for (auto* item = m_window->activeFocusItem(); item; item = item->parentItem()) {
+        if (item == m_surface || item == m_root_item) {
+            within_presentation = true;
+            break;
+        }
+    }
+    if (!within_presentation) {
+        return false;
+    }
+    const auto* key = static_cast<QKeyEvent*>(event);
+    return apply_shortcut(key->key(), key->modifiers());
 }
 
 bool Terminal_search_bar::commit_visible_text(const QString& text)

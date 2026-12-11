@@ -92,6 +92,12 @@ Window {
         return "Unsupported text uses glyph rendering."
     }
 
+    function setting_editable(key) {
+        return hasLiveSurface || surface.editableSettings.indexOf(key) >= 0
+    }
+    readonly property bool inherited_colors: !hasLiveSurface
+        && surface.colorSchemeInheritanceAvailable && surface.colorSchemeInherited
+
     function enforce_size_limits() {
         const bounded_width = Math.max(minimumWidth, Math.min(width, maximumWidth))
         const bounded_height = Math.max(minimumHeight, Math.min(height, maximumHeight))
@@ -317,12 +323,29 @@ Window {
             height: Math.max(implicitHeight, settings_body_flickable.height)
             spacing: 10
 
-            S_SectionHeader { text: "Terminal color preset" }
+            S_SectionHeader {
+                text: "Terminal color preset"
+                visible: win.setting_editable("color_scheme")
+            }
+
+            RowLayout {
+                visible: !hasLiveSurface && surface.colorSchemeInheritanceAvailable
+                Layout.fillWidth: true
+                S_Label { text: "Use desktop colors"; Layout.fillWidth: true }
+                TerminalSettingsSwitch {
+                    settings_style: win.settings_style
+                    objectName: "inherit_color_scheme_switch"
+                    checked: win.inherited_colors
+                    onToggled: surface.request_color_scheme_inheritance(checked)
+                }
+            }
 
 
             GridView {
                 id: scheme_grid
                 objectName: "scheme_list"
+                visible: win.setting_editable("color_scheme")
+                enabled: win.setting_editable("color_scheme")
 
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -336,7 +359,7 @@ Window {
                 cellWidth: Math.floor(width / column_count)
                 cellHeight: 84
                 model: surface.available_color_schemes()
-                currentIndex: model.indexOf(surface.colorScheme)
+                currentIndex: win.inherited_colors ? -1 : model.indexOf(surface.colorScheme)
                 boundsBehavior: Flickable.StopAtBounds
 
                 TextMetrics {
@@ -365,7 +388,7 @@ Window {
 
                     readonly property var preview: surface.color_scheme_preview(modelData)
                     readonly property color preview_background: preview.background
-                    readonly property bool selected: modelData === surface.colorScheme
+                    readonly property bool selected: !win.inherited_colors && modelData === surface.colorScheme
 
                     // A swatch whose color nearly matches the scheme background
                     // would otherwise disappear into it, so every swatch carries
@@ -519,8 +542,9 @@ Window {
                 columnSpacing: 24
                 rowSpacing: 20
                 readonly property real natural_width:
-                    form_left_column.implicitWidth + columnSpacing + form_right_column.implicitWidth
-                columns: settings_body.width >= natural_width ? 2 : 1
+                    form_left_column.implicitWidth
+                    + (form_right_column.visible ? columnSpacing + form_right_column.implicitWidth : 0)
+                columns: form_right_column.visible && settings_body.width >= natural_width ? 2 : 1
 
                 // Side-by-side columns retain their control minimums. Narrow
                 // windows stack them so a spin box never has to elide its value.
@@ -552,6 +576,7 @@ Window {
                         TerminalSettingsComboBox {
                             settings_style: win.settings_style
                             objectName: "font_family_combo"
+                            enabled: win.setting_editable("font_family")
                             Layout.fillWidth: true
                             use_row_font: true
                             model: settings.available_font_families()
@@ -582,6 +607,7 @@ Window {
                             TerminalSettingsSpinBox {
                                 settings_style: win.settings_style
                                 objectName: "font_size_spin"
+                                enabled: win.setting_editable("font_size")
                                 implicitWidth: 76
                                 Layout.maximumWidth: 68
                                 from: 6
@@ -606,6 +632,7 @@ Window {
 
                     RowLayout {
                         id: font_advance_row
+                        visible: win.setting_editable("font_advance_policy")
                         Layout.fillWidth: true
                         spacing: 24
 
@@ -617,6 +644,7 @@ Window {
                         TerminalSettingsComboBox {
                             settings_style: win.settings_style
                             objectName: "font_advance_policy_combo"
+                            enabled: win.setting_editable("font_advance_policy")
                             Layout.fillWidth: true
                             model: [
                                 "Adjust font size to device-pixel grid",
@@ -630,10 +658,15 @@ Window {
 
                     S_SectionHeader {
                         text: "Rendering"
+                        visible: win.setting_editable("text_renderer_mode")
+                            || win.setting_editable("lcd_subpixel_order")
+                            || win.setting_editable("invert_brightness")
+                            || win.offscreenPreferences !== null
                         Layout.topMargin: 10
                     }
 
                     RowLayout {
+                        visible: win.setting_editable("text_renderer_mode")
                         Layout.fillWidth: true
                         spacing: 24
 
@@ -654,6 +687,7 @@ Window {
                                     id: renderer_combo
                                     settings_style: win.settings_style
                                     objectName: "renderer_mode_combo"
+                                    enabled: win.setting_editable("text_renderer_mode")
 
                                     Layout.fillWidth: true
                                     // Automatic maps to Text_renderer_mode 0: it prefers MSDF
@@ -702,17 +736,22 @@ Window {
                     }
 
                     RowLayout {
+                        visible: win.setting_editable("lcd_subpixel_order")
+                            || win.setting_editable("invert_brightness")
                         Layout.fillWidth: true
                         spacing: 10
 
                         S_Form_Label {
                             id: lcd_subpixel_label
+                            visible: win.setting_editable("lcd_subpixel_order")
                             text: "LCD subpixel"
                         }
 
                         TerminalSettingsSwitch {
                             settings_style: win.settings_style
                             objectName: "lcd_subpixel_switch"
+                            visible: win.setting_editable("lcd_subpixel_order")
+                            enabled: win.setting_editable("lcd_subpixel_order")
                             Layout.leftMargin: 14
                             // lcdSubpixelOrder: AUTO=0 (on, auto-detected order), NONE=1
                             // (off, grayscale). RGB/BGR/etc. chosen via the CLI also
@@ -734,12 +773,15 @@ Window {
 
                         S_Label {
                             text: "Invert brightness"
+                            visible: win.setting_editable("invert_brightness")
                             Layout.alignment: Qt.AlignVCenter
                         }
 
                         TerminalSettingsSwitch {
                             settings_style: win.settings_style
                             objectName: "invert_brightness_switch"
+                            visible: win.setting_editable("invert_brightness")
+                            enabled: win.setting_editable("invert_brightness")
                             checked: surface.invertBrightness
                             onToggled: surface.invertBrightness = checked
                         }
@@ -772,6 +814,9 @@ Window {
                 ColumnLayout {
                     id: form_right_column
                     objectName: "settings_form_right_column"
+                    visible: win.setting_editable("row_timestamp_tooltip_enabled")
+                        || win.setting_editable("copy_on_select")
+                        || win.setting_editable("scrollback_buffer_size_mib")
 
                     Layout.alignment: Qt.AlignTop
                     Layout.fillWidth: true
@@ -782,9 +827,12 @@ Window {
 
                     S_SectionHeader {
                         text: "Behavior"
+                        visible: win.setting_editable("row_timestamp_tooltip_enabled")
+                            || win.setting_editable("copy_on_select")
                     }
 
                     RowLayout {
+                        visible: win.setting_editable("row_timestamp_tooltip_enabled")
                         Layout.fillWidth: true
                         spacing: 12
 
@@ -800,12 +848,14 @@ Window {
                         TerminalSettingsSwitch {
                             settings_style: win.settings_style
                             objectName: "row_timestamp_switch"
+                            enabled: win.setting_editable("row_timestamp_tooltip_enabled")
                             checked: surface.rowTimestampTooltipEnabled
                             onToggled: surface.rowTimestampTooltipEnabled = checked
                         }
                     }
 
                     RowLayout {
+                        visible: win.setting_editable("copy_on_select")
                         Layout.fillWidth: true
                         spacing: 12
 
@@ -822,6 +872,7 @@ Window {
                         TerminalSettingsSwitch {
                             settings_style: win.settings_style
                             objectName: "copy_on_select_switch"
+                            enabled: win.setting_editable("copy_on_select")
                             checked: surface.copyOnSelect
                             onToggled: surface.copyOnSelect = checked
                         }
@@ -831,16 +882,19 @@ Window {
                     // Reserve its control height so the following section
                     // header remains aligned with Rendering.
                     Item {
+                        visible: font_advance_row.visible
                         Layout.fillWidth: true
                         Layout.preferredHeight: font_advance_row.implicitHeight
                     }
 
                     S_SectionHeader {
                         text: "Scrollback"
+                        visible: win.setting_editable("scrollback_buffer_size_mib")
                         Layout.topMargin: 10
                     }
 
                     ColumnLayout {
+                        visible: win.setting_editable("scrollback_buffer_size_mib")
                         Layout.fillWidth: true
                         spacing: 2
 
@@ -858,6 +912,7 @@ Window {
                                 id: scrollback_buffer_size_spin
                                 settings_style: win.settings_style
                                 objectName: "scrollback_buffer_size_spin"
+                                enabled: win.setting_editable("scrollback_buffer_size_mib")
 
                                 implicitWidth: 68
                                 Layout.preferredWidth: 68

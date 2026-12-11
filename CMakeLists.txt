@@ -145,6 +145,7 @@ set(vnm_terminal_app_support_headers
     include/vnm_terminal/app_support/qml_chrome.h
     include/vnm_terminal/app_support/terminal_scrollbar.h
     include/vnm_terminal/app_support/terminal_search_bar.h
+    include/vnm_terminal/app_support/terminal_search_model.h
     include/vnm_terminal/app_support/terminal_file_drop.h
     include/vnm_terminal/app_support/terminal_settings_controller.h
     include/vnm_terminal/app_support/terminal_settings_dialog.h
@@ -161,6 +162,9 @@ target_include_directories(vnm_terminal_title_metadata_headers INTERFACE
 )
 target_link_libraries(vnm_terminal_title_metadata_headers INTERFACE Qt6::Core)
 
+include(cmake/vnm_terminal_controls.cmake)
+vnm_terminal_add_controls()
+
 add_library(vnm_terminal_app_support STATIC
     src/app_clipboard_reader.cpp
     src/hosted_clipboard_reader.cpp
@@ -173,9 +177,10 @@ add_library(vnm_terminal_app_support STATIC
     include/vnm_terminal/app_support/backend_output_capture_json.h
     src/app_diagnostic_sink.cpp
     include/vnm_terminal/app_support/diagnostic_sink.h
-    src/app_settings.cpp
     src/app_settings_internal.h
-    src/terminal_display_settings.cpp
+    src/app_settings_surface.cpp
+    src/terminal_search_bar_surface.cpp
+    src/terminal_settings_window_surface.cpp
     include/vnm_terminal/app_support/app_settings.h
     include/vnm_terminal/app_support/terminal_display_settings.h
     src/terminal_settings_reconciler.cpp
@@ -183,24 +188,12 @@ add_library(vnm_terminal_app_support STATIC
     include/vnm_terminal/app_support/terminal_settings_reconciler.h
     src/app_shortcuts.cpp
     include/vnm_terminal/app_support/app_shortcuts.h
-    src/qml_chrome.cpp
     src/qml_component_error_string.h
-    include/vnm_terminal/app_support/qml_chrome.h
     src/terminal_scrollbar.cpp
     include/vnm_terminal/app_support/terminal_scrollbar.h
-    src/terminal_search_bar.cpp
-    include/vnm_terminal/app_support/terminal_search_bar.h
     src/terminal_file_drop.cpp
     include/vnm_terminal/app_support/terminal_file_drop.h
-    src/terminal_settings_controller.cpp
-    include/vnm_terminal/app_support/terminal_settings_controller.h
-    src/terminal_settings_dialog.cpp
-    include/vnm_terminal/app_support/terminal_settings_dialog.h
-    src/terminal_settings_model.cpp
-    include/vnm_terminal/app_support/terminal_settings_model.h
-    src/terminal_settings_window.cpp
     src/terminal_settings_native_window_owner.h
-    include/vnm_terminal/app_support/terminal_settings_window.h
     include/vnm_terminal/app_support/terminal_title_metadata.h
 )
 add_dependencies(vnm_terminal_app_support vnm_terminal_build_info)
@@ -211,30 +204,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     set_target_properties(vnm_terminal_app_support PROPERTIES
         OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
 endif()
-set(vnm_terminal_qml_files
-    qml/TerminalSettingsStyle.qml
-    qml/TerminalSettingsScrollBar.qml
-    qml/TerminalSettingsComboBox.qml
-    qml/TerminalSettingsSpinBox.qml
-    qml/TerminalSettingsSwitch.qml
-    qml/TerminalSettingsProgressBar.qml
-    qml/terminal_qml_chrome.qml
-    qml/terminal_search_bar.qml
-    qml/terminal_settings_window.qml
-)
-foreach(qml_file IN LISTS vnm_terminal_qml_files)
-    get_filename_component(qml_name "${qml_file}" NAME)
-    set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_name}")
-endforeach()
-vnm_add_qml_resources(vnm_terminal_app_support
-    URI vnm_terminal
-    VERSION 1.0
-    RESOURCE_PREFIX "/"
-    GENERATE_QMLDIR
-    QML_FILES ${vnm_terminal_qml_files}
-)
 get_target_property(vnm_terminal_qml_output_targets
-    vnm_terminal_app_support VNM_QML_RESOURCE_TARGETS)
+    vnm_terminal_controls VNM_QML_RESOURCE_TARGETS)
+add_dependencies(vnm_terminal_controls vnm_terminal_build_info)
+target_include_directories(vnm_terminal_controls PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_definitions(vnm_terminal_controls PRIVATE
+    VNM_TERMINAL_BUILD_PROVENANCE_HEADER="vnm_terminal_build_info.h")
 target_include_directories(vnm_terminal_app_support
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -249,6 +224,7 @@ target_compile_definitions(vnm_terminal_app_support PRIVATE
 target_link_libraries(vnm_terminal_app_support
     PUBLIC
         vnm_terminal_title_metadata_headers
+        vnm_terminal::vnm_terminal_controls
         vnm_terminal_surface::vnm_terminal_surface
         Qt6::Core
         Qt6::Gui
@@ -313,6 +289,7 @@ if(PROJECT_IS_TOP_LEVEL)
     endif()
     install(TARGETS
         vnm_terminal_app_support
+        vnm_terminal_controls
         vnm_terminal_default_shell
         vnm_terminal_title_metadata_headers
         vnm_qml_chrome
