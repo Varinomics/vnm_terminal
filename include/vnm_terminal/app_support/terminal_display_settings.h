@@ -31,13 +31,14 @@ class Terminal_display_settings
 public:
     Terminal_display_settings(
         bool dark_mode, QSettings* store = nullptr,
-        Terminal_settings_snapshot defaults = {});
+        Terminal_settings_snapshot defaults = {}, QString settings_group = {});
     const QVariantMap& values() const;
     bool apply_changes(const QVariantMap& changes, bool source_dark_mode);
     bool set_dark_mode(bool dark_mode);
 
 private:
     QSettings* m_store;
+    QString m_settings_group;
     QVariantMap m_values;
     QString m_dark_scheme = QStringLiteral("Classic");
     QString m_light_scheme = QStringLiteral("Solarized Light");

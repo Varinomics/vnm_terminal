@@ -48,6 +48,43 @@ Transcript capture/replay is opt-in for local diagnostics through
 `-DVNM_TERMINAL_ENABLE_TRANSCRIPT_CAPTURE_REPLAY=ON`. Distribution builds use
 `-DVNM_TERMINAL_DISTRIBUTION_BUILD=ON` and reject transcript capture.
 
+## Search and settings controls in a renderer host
+
+An embedding that receives native terminal frames can use the original search
+bar and settings window without constructing a terminal process. Provide the
+owning `vnm_terminal_surface::vnm_terminal_surface_renderer`,
+`vnm_qml_chrome::vnm_qml_chrome`, and `vnm::fonts` targets, then include
+`cmake/vnm_terminal_controls.cmake`, call `vnm_terminal_add_controls()`, and link
+`vnm_terminal::vnm_terminal_controls`. The function uses the shared `vnm_cmake`
+QML helper and preserves the existing resource URLs and renderer defaults.
+
+`Terminal_search_model` presents observed query/results and emits request
+signals. Its host supplies authoritative search snapshots and handles those
+signals through the terminal's existing full-history owner. Construct
+`Terminal_search_bar` with the actual presentation item, its stationary visible
+viewport, and this model. For a `Flickable`, pass the viewport item itself rather
+than its scrolling `contentItem`. The existing overlay is parented under that
+viewport; its placement follows the visible bounds after ancestor clipping and
+stays fixed while terminal content scrolls. Install its scoped shortcuts when
+the embedding does not already have a native Surface shortcut filter.
+`retire_search()` resets active query composition and hides the retired
+presentation without clearing another owner's query. The original Surface
+constructor continues to use the same bar through an adapter to the Surface's
+search methods and retains its native window placement.
+
+`Terminal_settings_model::set_editable_settings()` restricts changes to the
+capabilities the host can actually apply. The native default remains the full
+settings set. A host that inherits remote colors may expose the model's color
+inheritance choice only when semantic color references are available for every
+displayed row. `Terminal_display_settings` can use a named group within the
+host's existing `QSettings` store; the default empty group preserves the native
+store layout. A local renderer preference does not authorize changing the
+connected desktop's history or process settings.
+
+The focused `tests/controls` CMake project exercises the shared controls, the
+original native app-support suite, and the owning palette contract. Its source
+overrides are the same as the full source build.
+
 ## Windows command-line arguments
 
 The runtime and portable launcher parse the full Unicode command line with

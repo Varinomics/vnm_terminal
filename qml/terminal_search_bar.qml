@@ -7,6 +7,7 @@ Item {
     objectName: "terminal_search_bar_root"
     anchors.fill: parent
     visible: false
+    clip: searchBar.embeddedViewport
 
     property alias query_text: query_input.text
 
@@ -15,18 +16,23 @@ Item {
         objectName: "terminal_search_bar_panel"
         readonly property bool scrollbar_visible:
             terminalSurface.scrollbackRows > 0 &&
-            terminalSurface.viewportVisibleRows > 0 &&
+            (terminalSurface.viewportVisibleRows !== undefined
+                ? terminalSurface.viewportVisibleRows : terminalSurface.rows) > 0 &&
             terminalSurface.width > 0 &&
             terminalSurface.height > 0
-        readonly property real content_right: scrollbar_visible
+        readonly property real content_left: searchBar.embeddedViewport
+            ? searchBar.viewportBounds.x : terminalSurface.x
+        readonly property real content_right: searchBar.embeddedViewport
+            ? searchBar.viewportBounds.x + searchBar.viewportBounds.width : scrollbar_visible
             ? terminalSurface.x + terminalSurface.width
             : root.width - terminalSurface.x
         readonly property bool stacked: width < 400
 
-        width: Math.min(460, Math.max(0, content_right - terminalSurface.x))
+        visible: !searchBar.embeddedViewport || searchBar.viewportBounds.height > 0
+        width: Math.min(460, Math.max(0, content_right - content_left))
         height: stacked ? 60 : 30
         x: content_right - width
-        y: terminalSurface.y
+        y: searchBar.embeddedViewport ? searchBar.viewportBounds.y : terminalSurface.y
         color: searchBar.chromeBackgroundColor
 
         // The window ratio is the live one: the screen attached property never
@@ -69,7 +75,7 @@ Item {
             id: query_input
             VNM_TextInputClipboardNotifications {
                 target: query_input
-                // The overlay is a window sibling of the terminal's scene.
+                // Native windows retain the overlay as a scene sibling.
                 presentation_active: terminalSurface.visible && terminalSurface.enabled
             }
             objectName: "terminal_search_query_input"
@@ -87,13 +93,14 @@ Item {
             selectByMouse: true
             verticalAlignment: TextInput.AlignVCenter
 
-            onTextEdited: terminalSurface.set_search_query(text)
+            enabled: terminalSearch.available
+            onTextEdited: terminalSearch.set_search_query(text)
             Keys.onPressed: function(event) {
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     if ((event.modifiers & Qt.ShiftModifier) !== 0)
-                        terminalSurface.search_previous()
+                        terminalSearch.search_previous()
                     else
-                        terminalSurface.search_next()
+                        terminalSearch.search_next()
                     event.accepted = true
                 }
             }
@@ -126,7 +133,7 @@ Item {
 
             Text {
                 anchors.centerIn: parent
-                text: terminalSurface.searchCaseSensitive ? "\u2611 Match case" : "\u2610 Match case"
+                text: terminalSearch.searchCaseSensitive ? "\u2611 Match case" : "\u2610 Match case"
                 color: searchBar.chromeActive ? "#e2e8f0" : "#8e97a3"
                 font.pixelSize: 12
             }
@@ -134,7 +141,8 @@ Item {
                 id: match_case_mouse
                 anchors.fill: parent
                 hoverEnabled: true
-                onClicked: terminalSurface.searchCaseSensitive = !terminalSurface.searchCaseSensitive
+                enabled: terminalSearch.available && !terminalSearch.requestPending
+                onClicked: terminalSearch.searchCaseSensitive = !terminalSearch.searchCaseSensitive
             }
         }
 
@@ -161,7 +169,8 @@ Item {
                 id: previous_mouse
                 anchors.fill: parent
                 hoverEnabled: true
-                onClicked: terminalSurface.search_previous()
+                enabled: terminalSearch.available && !terminalSearch.requestPending
+                onClicked: terminalSearch.search_previous()
             }
         }
 
@@ -188,7 +197,8 @@ Item {
                 id: next_mouse
                 anchors.fill: parent
                 hoverEnabled: true
-                onClicked: terminalSurface.search_next()
+                enabled: terminalSearch.available && !terminalSearch.requestPending
+                onClicked: terminalSearch.search_next()
             }
         }
 

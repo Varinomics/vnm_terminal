@@ -67,6 +67,13 @@ public:
         setText(QStringLiteral("Clipboard selection"));
     }
 
+    bool hasFormat(const QString& format) const override
+    {
+        // Qt can refresh canPaste from MIME metadata without retrieving text.
+        ++*m_reads;
+        return QMimeData::hasFormat(format);
+    }
+
 protected:
     QVariant retrieveData(const QString& format, QMetaType type) const override
     {

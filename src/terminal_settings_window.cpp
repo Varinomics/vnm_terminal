@@ -9,7 +9,6 @@
 #include "vnm_qml_chrome/vnm_qml_chrome_runtime.h"
 #include "vnm_qml_chrome/vnm_system_window.h"
 
-#include "vnm_terminal/vnm_terminal_surface.h"
 
 #include <vnm_font_namespace.h>
 
@@ -258,17 +257,6 @@ QRect foreground_anchor_geometry()
 // titlebar.
 } // namespace
 
-settings::Terminal_settings_window::Terminal_settings_window(
-    QQmlEngine&                   engine,
-    VNM_TerminalSurface&          surface,
-    Terminal_settings_controller& controller,
-    bool                          interaction_diagnostics_unlocked,
-    QObject*                      parent)
-:
-    QObject(parent)
-{
-    initialize(engine, surface, controller, true, interaction_diagnostics_unlocked);
-}
 
 settings::Terminal_settings_window::Terminal_settings_window(
     QQmlEngine&                   engine,
