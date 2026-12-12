@@ -4,31 +4,38 @@ function(vnm_terminal_git_summary out_commit out_modified repo_dir)
 
     if(repo_dir AND EXISTS "${repo_dir}")
         execute_process(
-            COMMAND git -C "${repo_dir}" rev-parse --is-inside-work-tree
+            COMMAND git -C "${repo_dir}" status
+                --porcelain=v2 --branch --no-ahead-behind --untracked-files=all
             RESULT_VARIABLE git_result
-            OUTPUT_VARIABLE inside_work_tree
-            OUTPUT_STRIP_TRAILING_WHITESPACE
+            OUTPUT_VARIABLE git_status
             ERROR_QUIET)
-        if(git_result EQUAL 0 AND inside_work_tree STREQUAL "true")
+        if(git_result EQUAL 0)
+            # An unborn branch reports "(initial)" but can already have changes.
+            if(git_status MATCHES "(^|\n)# branch\\.oid ([0-9a-f]+)(\n|$)")
+                set(commit "${CMAKE_MATCH_2}")
+            endif()
+        elseif(git_result MATCHES "^[0-9]+$")
+            # HEAD can still be available when Git cannot read the index.
             execute_process(
-                COMMAND git -C "${repo_dir}" rev-parse --verify HEAD
-                RESULT_VARIABLE git_commit_result
-                OUTPUT_VARIABLE git_commit
+                COMMAND git -C "${repo_dir}" rev-parse --is-inside-work-tree --verify HEAD
+                RESULT_VARIABLE head_result
+                OUTPUT_VARIABLE git_head
                 OUTPUT_STRIP_TRAILING_WHITESPACE
                 ERROR_QUIET)
-            if(git_commit_result EQUAL 0 AND NOT git_commit STREQUAL "")
-                set(commit "${git_commit}")
+            if(head_result EQUAL 0 AND git_head MATCHES "^true\n([0-9a-f]+)$")
+                set(commit "${CMAKE_MATCH_1}")
             endif()
-
-            execute_process(
-                COMMAND git -C "${repo_dir}" status --porcelain --untracked-files=all
-                RESULT_VARIABLE git_status_result
-                OUTPUT_VARIABLE git_status
-                OUTPUT_STRIP_TRAILING_WHITESPACE
-                ERROR_QUIET)
-            if(git_status_result EQUAL 0 AND NOT git_status STREQUAL "")
-                set(modified ON)
+            # A Git without the branch status options can still report changes.
+            if(git_head MATCHES "^true(\n|$)")
+                execute_process(
+                    COMMAND git -C "${repo_dir}" status --porcelain --untracked-files=all
+                    RESULT_VARIABLE git_result
+                    OUTPUT_VARIABLE git_status
+                    ERROR_QUIET)
             endif()
+        endif()
+        if(git_result EQUAL 0 AND git_status MATCHES "(^|\n)[^#\n]")
+            set(modified ON)
         endif()
     endif()
 

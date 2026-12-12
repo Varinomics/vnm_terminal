@@ -73,3 +73,34 @@ endif()
 if(NOT clean_header MATCHES "Environment policy: contract-test provider")
     message(FATAL_ERROR "The selected environment-policy provider was not reported")
 endif()
+
+execute_process(
+    COMMAND git -C "${surface_repo}" rev-parse --verify HEAD
+    OUTPUT_VARIABLE surface_commit
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY)
+if(NOT clean_header MATCHES "vnm_terminal_surface: ${surface_commit}")
+    message(FATAL_ERROR "Clean Surface checkout did not report its full commit")
+endif()
+
+set(terminal_repo "${VNM_TERMINAL_TEST_ROOT}/unborn")
+execute_process(
+    COMMAND git init --quiet "${terminal_repo}"
+    COMMAND_ERROR_IS_FATAL ANY)
+file(WRITE  "${terminal_repo}/new.txt" "untracked\n")
+file(APPEND "${surface_repo}/tracked.txt" "staged\n")
+file(APPEND "${chrome_repo}/tracked.txt" "unstaged\n")
+execute_process(
+    COMMAND git -C "${surface_repo}" add tracked.txt
+    COMMAND_ERROR_IS_FATAL ANY)
+generate_build_info()
+file(READ "${output_header}" changed_header)
+if(NOT changed_header MATCHES "vnm_terminal: unknown \\(modified files present\\)")
+    message(FATAL_ERROR "Unborn branch must report changes without claiming a commit")
+endif()
+if(NOT changed_header MATCHES "vnm_terminal_surface: ${surface_commit} \\(modified files present\\)")
+    message(FATAL_ERROR "Staged changes must report the original commit and modified state")
+endif()
+if(NOT changed_header MATCHES "vnm_qml_chrome: [0-9a-f]+ \\(modified files present\\)")
+    message(FATAL_ERROR "Unstaged changes were not reported")
+endif()
