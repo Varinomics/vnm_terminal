@@ -234,14 +234,23 @@ jobs:
       - name: Install and identify compiler cache
         id: compiler_cache
         run: |
-          brew install ccache
+          # Homebrew can spend the entire Intel job building ccache's dependencies from source.
+          cd "${RUNNER_TEMP}"
+          version=4.14.4
+          package="ccache-${version}-darwin"
+          curl -fsSL --retry 3 -o ccache.tar.gz \
+            "https://github.com/ccache/ccache/releases/download/v${version}/${package}.tar.gz"
+          echo "de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72  ccache.tar.gz" | shasum -a 256 -c
+          tar -xzf ccache.tar.gz "${package}/ccache"
+          export PATH="${RUNNER_TEMP}/${package}:${PATH}"
+          echo "${RUNNER_TEMP}/${package}" >> "${GITHUB_PATH}"
           echo "CCACHE_DIR=${RUNNER_TEMP}/vnm-terminal-ccache" >> "${GITHUB_ENV}"
           {
             ccache --version
             xcodebuild -version
             xcrun --show-sdk-path
             xcrun --show-sdk-version
-            shasum -a 256 "$(xcrun --find clang++)" "$(command -v ccache)"
+            shasum -a 256 "$(xcrun --find clang++)" "${package}/ccache"
           } | tee "${RUNNER_TEMP}/compiler-cache-toolchain.txt"
           toolchain_hash=$(shasum -a 256 "${RUNNER_TEMP}/compiler-cache-toolchain.txt" | cut -d ' ' -f 1)
           echo "key_prefix=${RUNNER_OS}-${RUNNER_ARCH}-terminal-ccache-${CMAKE_BUILD_TYPE}-${toolchain_hash}-" >> "${GITHUB_OUTPUT}"
