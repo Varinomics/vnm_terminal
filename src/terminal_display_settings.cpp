@@ -117,10 +117,10 @@ Terminal_settings_snapshot load_scoped_settings(
 Terminal_settings_snapshot settings_snapshot(
     const QVariantMap& values, Terminal_settings_snapshot base)
 {
-    detail::for_each_terminal_setting_field([&](const char* key, auto member) {
-        const auto it = values.constFind(QLatin1String(key));
+    detail::for_each_terminal_setting_field([&](auto field) {
+        const auto it = values.constFind(QLatin1String(field.key));
         if (it != values.cend()) {
-            auto& target = base.*member;
+            auto& target = base.*field.member;
             target = it->value<std::remove_cvref_t<decltype(target)>>();
         }
     });
@@ -157,8 +157,8 @@ std::optional<Terminal_settings_snapshot> terminal_settings_from_json(
 QVariantMap terminal_settings_payload(const Terminal_settings_snapshot& settings)
 {
     QVariantMap result;
-    detail::for_each_terminal_setting_field([&](const char* key, auto member) {
-        result.insert(QLatin1String(key), QVariant::fromValue(settings.*member));
+    detail::for_each_terminal_setting_field([&](auto field) {
+        result.insert(QLatin1String(field.key), QVariant::fromValue(settings.*field.member));
     });
     if (settings.scrollback_buffer_size_mib) {
         result.insert(

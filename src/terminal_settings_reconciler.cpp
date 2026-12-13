@@ -28,9 +28,9 @@ void apply_pending_change(
         return;
     }
     bool matched = false;
-    detail::for_each_terminal_setting_field([&](const char* name, auto member) {
-        if (key == QLatin1String(name)) {
-            auto& target = settings.*member;
+    detail::for_each_terminal_setting_field([&](auto field) {
+        if (key == QLatin1String(field.key)) {
+            auto& target = settings.*field.member;
             target = value.value<std::remove_cvref_t<decltype(target)>>();
             matched = true;
         }
@@ -48,30 +48,16 @@ Terminal_settings_reconciler::Terminal_settings_reconciler(
     m_changed(std::move(changed)),
     m_dark_mode(dark_mode)
 {
-    const auto connect_setting = [this](auto signal, const char* key, auto member) {
-        QObject::connect(&m_surface, signal, this, [this, key, member] {
-            const Terminal_settings_snapshot settings =
-                terminal_settings_snapshot(m_surface);
-            record_change(QLatin1String(key), QVariant::fromValue(settings.*member));
+    detail::for_each_terminal_setting_field([this](auto field) {
+        if (field.changed == &VNM_TerminalSurface::copy_on_select_changed) {
+            return;
+        }
+        QObject::connect(&m_surface, field.changed, this, [this, field] {
+            if (!m_suppress_changes) {
+                record_change(QLatin1String(field.key), QVariant::fromValue(field.read(m_surface)));
+            }
         });
-    };
-    connect_setting(&VNM_TerminalSurface::font_size_changed,
-        "font_size", &Terminal_settings_snapshot::font_size);
-    connect_setting(&VNM_TerminalSurface::font_family_changed,
-        "font_family", &Terminal_settings_snapshot::font_family);
-    connect_setting(&VNM_TerminalSurface::font_advance_policy_changed,
-        "font_advance_policy", &Terminal_settings_snapshot::font_advance_policy);
-    connect_setting(&VNM_TerminalSurface::color_scheme_changed,
-        "color_scheme", &Terminal_settings_snapshot::color_scheme);
-    connect_setting(&VNM_TerminalSurface::invert_brightness_changed,
-        "invert_brightness", &Terminal_settings_snapshot::invert_brightness);
-    connect_setting(&VNM_TerminalSurface::text_renderer_mode_changed,
-        "text_renderer_mode", &Terminal_settings_snapshot::text_renderer_mode);
-    connect_setting(&VNM_TerminalSurface::lcd_subpixel_order_changed,
-        "lcd_subpixel_order", &Terminal_settings_snapshot::lcd_subpixel_order);
-    connect_setting(&VNM_TerminalSurface::row_timestamp_tooltip_enabled_changed,
-        "row_timestamp_tooltip_enabled",
-        &Terminal_settings_snapshot::row_timestamp_tooltip_enabled);
+    });
     QObject::connect(
         &m_surface, &VNM_TerminalSurface::copy_on_select_changed,
         this, [this] {
@@ -82,14 +68,16 @@ Terminal_settings_reconciler::Terminal_settings_reconciler(
     QObject::connect(
         &m_surface, &VNM_TerminalSurface::scrollback_buffer_size_mib_changed,
         this, [this] {
-            record_change(QStringLiteral("scrollback_buffer_size_mib"),
-                m_surface.scrollback_buffer_size_mib());
+            if (!m_suppress_changes) {
+                record_change(QStringLiteral("scrollback_buffer_size_mib"),
+                    m_surface.scrollback_buffer_size_mib());
+            }
         });
 }
 
 void Terminal_settings_reconciler::notify_font_family_selection(const QString& family)
 {
-    if (family == m_surface.font_family()) {
+    if (!m_suppress_changes && family == m_surface.font_family()) {
         record_change(QStringLiteral("font_family"), family);
     }
 }
@@ -97,9 +85,6 @@ void Terminal_settings_reconciler::notify_font_family_selection(const QString& f
 void Terminal_settings_reconciler::record_change(
     const QString& key, QVariant value)
 {
-    if (m_suppress_changes) {
-        return;
-    }
     const quint64 sequence = ++m_sequence;
     m_pending.insert(key, {value, sequence, m_dark_mode});
     if (m_changed) {
