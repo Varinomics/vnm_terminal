@@ -1,7 +1,9 @@
-#include "vnm_terminal/internal/terminal_history_ring.h"
 #include "vnm_terminal/app_support/terminal_settings_model.h"
 
+#include "terminal_settings_fields.h"
+
 #include "vnm_terminal/app_support/terminal_display_settings.h"
+#include "vnm_terminal/internal/terminal_history_ring.h"
 #include "vnm_terminal/terminal_canvas_appearance.h"
 #include "vnm_terminal/vnm_terminal_surface.h"
 
@@ -14,35 +16,20 @@ namespace vnm_terminal::terminal_app {
 
 namespace {
 
-struct setting_name_t
-{
-    const char* property;
-    const char* key;
-};
-
-constexpr setting_name_t k_setting_names[] = {
-    {"colorScheme",                "color_scheme"},
-    {"fontFamily",                 "font_family"},
-    {"fontSize",                   "font_size"},
-    {"fontAdvancePolicy",          "font_advance_policy"},
-    {"textRendererMode",           "text_renderer_mode"},
-    {"lcdSubpixelOrder",           "lcd_subpixel_order"},
-    {"invertBrightness",           "invert_brightness"},
-    {"rowTimestampTooltipEnabled", "row_timestamp_tooltip_enabled"},
-    {"copyOnSelect",               "copy_on_select"},
-    {"scrollbackBufferSizeMiB",     "scrollback_buffer_size_mib"},
-};
-
 constexpr std::size_t k_bytes_per_mib = 1024U * 1024U;
 
 QString setting_key(const QString& property)
 {
-    for (const auto& name : k_setting_names) {
-        if (property == QLatin1String(name.property)) {
-            return QString::fromLatin1(name.key);
-        }
+    if (property == QStringLiteral("scrollbackBufferSizeMiB")) {
+        return QStringLiteral("scrollback_buffer_size_mib");
     }
-    return {};
+    QString key;
+    detail::for_each_terminal_setting_field([&](auto field) {
+        if (property == QLatin1String(field.property)) {
+            key = QString::fromLatin1(field.key);
+        }
+    });
+    return key;
 }
 
 } // namespace
@@ -51,15 +38,16 @@ Terminal_settings_model::Terminal_settings_model(QObject* parent)
 :
     QQmlPropertyMap(this, parent)
 {
-    for (const auto& name : k_setting_names) {
-        m_editable_settings.append(QString::fromLatin1(name.key));
-    }
+    detail::for_each_terminal_setting_field([&](auto field) {
+        m_editable_settings.append(QString::fromLatin1(field.key));
+    });
+    m_editable_settings.append(QStringLiteral("scrollback_buffer_size_mib"));
     insert(QStringLiteral("minimumScrollbackBufferSizeMiB"), static_cast<int>(
         (vnm_terminal::internal::k_terminal_min_retained_history_capacity_bytes +
             k_bytes_per_mib - 1U) / k_bytes_per_mib));
     insert(QStringLiteral("maximumScrollbackBufferSizeMiB"), static_cast<int>(
         vnm_terminal::internal::k_terminal_max_retained_history_capacity_bytes / k_bytes_per_mib));
-    set_values(terminal_settings_payload(Terminal_settings_snapshot{}));
+    set_values({});
     freeze();
 
     QObject::connect(
@@ -84,18 +72,18 @@ Terminal_settings_model::Terminal_settings_model(QObject* parent)
 
 void Terminal_settings_model::set_values(const QVariantMap& values)
 {
-    const QVariantMap defaults = terminal_settings_payload(Terminal_settings_snapshot{});
-    for (const auto& name : k_setting_names) {
-        const QString key = QString::fromLatin1(name.key);
-        const QVariant fallback = key == QStringLiteral("scrollback_buffer_size_mib")
-            ? QVariant(static_cast<int>(
-                  vnm_terminal::internal::k_terminal_default_retained_history_capacity_bytes / k_bytes_per_mib))
-            : defaults.value(key);
-        const QString property = QString::fromLatin1(name.property);
-        const QVariant value   = values.value(key, fallback);
+    const auto set_value = [&](const char* name, const QVariant& value) {
+        const QString property = QString::fromLatin1(name);
         m_values.insert(property, value);
         insert(property, value);
-    }
+    };
+    const Terminal_settings_snapshot defaults;
+    detail::for_each_terminal_setting_field([&](auto field) {
+        set_value(field.property, values.value(QLatin1String(field.key),
+            QVariant::fromValue(defaults.*field.member)));
+    });
+    set_value("scrollbackBufferSizeMiB", values.value(QStringLiteral("scrollback_buffer_size_mib"),
+        (int)(vnm_terminal::internal::k_terminal_default_retained_history_capacity_bytes / k_bytes_per_mib)));
 }
 
 void Terminal_settings_model::request_font_family(const QString& family)

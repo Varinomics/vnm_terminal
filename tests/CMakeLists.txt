@@ -564,6 +564,17 @@ vnm_terminal_add_target_test(vnm_terminal_app_persistence
         ${vnm_terminal_qt_unscaled_environment}
 )
 
+add_executable(vnm_terminal_controls_tests controls/controls_tests.cpp)
+target_link_libraries(vnm_terminal_controls_tests PRIVATE
+    vnm_terminal::vnm_terminal_controls Qt6::Test)
+set_target_properties(vnm_terminal_controls_tests PROPERTIES AUTOMOC ON)
+vnm_terminal_add_target_test(vnm_terminal_controls_tests
+    ENVIRONMENT
+        ${vnm_terminal_qt_offscreen_environment}
+        ${vnm_terminal_qt_unscaled_environment}
+        "QT_QUICK_CONTROLS_STYLE=Basic"
+)
+
 add_executable(vnm_terminal_app_support_tests
     terminal_app/app_support_tests.cpp
 )

@@ -1,5 +1,7 @@
 #include "vnm_terminal/app_support/app_settings.h"
 
+#include "terminal_settings_fields.h"
+
 #include <cmath>
 
 namespace vnm_terminal::terminal_app {
@@ -8,17 +10,10 @@ Terminal_settings_snapshot terminal_settings_snapshot(
     const VNM_TerminalSurface& surface)
 {
     Terminal_settings_snapshot snapshot;
-    snapshot.color_scheme = surface.color_scheme();
-    snapshot.font_family  = surface.font_family();
-    snapshot.font_size    = surface.font_size();
-    snapshot.font_advance_policy = surface.font_advance_policy_value();
-    snapshot.text_renderer_mode = static_cast<int>(surface.text_renderer_mode());
-    snapshot.lcd_subpixel_order = static_cast<int>(surface.lcd_subpixel_order());
-    snapshot.invert_brightness = surface.invert_brightness();
-    snapshot.row_timestamp_tooltip_enabled =
-        surface.row_timestamp_tooltip_enabled();
+    detail::for_each_terminal_setting_field([&](auto field) {
+        snapshot.*field.member = field.read(surface);
+    });
     snapshot.scrollback_buffer_size_mib = surface.scrollback_buffer_size_mib();
-    snapshot.copy_on_select = surface.copy_on_select();
     return snapshot;
 }
 

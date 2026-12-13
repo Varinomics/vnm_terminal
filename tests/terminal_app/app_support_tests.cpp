@@ -639,6 +639,30 @@ private slots:
         QCOMPARE(deltas.size(), 2);
     }
 
+    void worker_reconciler_preserves_integer_enum_deltas()
+    {
+        VNM_TerminalSurface surface;
+        const auto old_snapshot = terminal_app::terminal_settings_snapshot(surface);
+        QList<terminal_app::Terminal_setting_delta> deltas;
+        terminal_app::Terminal_settings_reconciler reconciler(
+            surface, true, [&deltas](const auto& delta) { deltas.push_back(delta); });
+
+        surface.set_text_renderer_mode(VNM_TerminalSurface::Text_renderer_mode::GLYPH);
+        surface.set_lcd_subpixel_order(VNM_TerminalSurface::Lcd_subpixel_order::BGR);
+        QCOMPARE(deltas.size(), 2);
+        QCOMPARE(deltas[0].key, QStringLiteral("text_renderer_mode"));
+        QCOMPARE(deltas[0].value.metaType().id(), QMetaType::Int);
+        QCOMPARE(deltas[0].value.toInt(), (int)VNM_TerminalSurface::Text_renderer_mode::GLYPH);
+        QCOMPARE(deltas[1].key, QStringLiteral("lcd_subpixel_order"));
+        QCOMPARE(deltas[1].value.metaType().id(), QMetaType::Int);
+        QCOMPARE(deltas[1].value.toInt(), (int)VNM_TerminalSurface::Lcd_subpixel_order::BGR);
+
+        const auto reconciled = reconciler.apply_manager_snapshot(old_snapshot, true, 0);
+        QCOMPARE(reconciled.text_renderer_mode, deltas[0].value.toInt());
+        QCOMPARE(reconciled.lcd_subpixel_order, deltas[1].value.toInt());
+        QCOMPARE(deltas.size(), 2);
+    }
+
     void copy_default_survives_restart_and_worker_override_stays_local()
     {
         QTemporaryDir directory;
@@ -805,8 +829,18 @@ private slots:
 
         auto manager_snapshot = terminal_app::terminal_settings_snapshot(surface);
         manager_snapshot.font_size = 24.0;
+        manager_snapshot.text_renderer_mode = (int)VNM_TerminalSurface::Text_renderer_mode::GLYPH;
+        manager_snapshot.lcd_subpixel_order = (int)VNM_TerminalSurface::Lcd_subpixel_order::BGR;
+        manager_snapshot.row_timestamp_tooltip_enabled = false;
+        manager_snapshot.copy_on_select = true;
+        manager_snapshot.scrollback_buffer_size_mib = 16;
         reconciler.apply_manager_snapshot(manager_snapshot, true, 0);
         QCOMPARE(surface.font_size(), 24.0);
+        QCOMPARE(surface.text_renderer_mode(), VNM_TerminalSurface::Text_renderer_mode::GLYPH);
+        QCOMPARE(surface.lcd_subpixel_order(), VNM_TerminalSurface::Lcd_subpixel_order::BGR);
+        QVERIFY(!surface.row_timestamp_tooltip_enabled());
+        QVERIFY(surface.copy_on_select());
+        QCOMPARE(surface.scrollback_buffer_size_mib(), 16);
         QVERIFY(deltas.isEmpty());
 
         surface.set_font_size(25.0);
@@ -1247,6 +1281,30 @@ private slots:
         QVERIFY(edit(QStringLiteral("preferences.copyOnSelect = true")));
         QCOMPARE(changes.size(), 4);
         QVERIFY(terminal_app::load_terminal_settings_snapshot(store).copy_on_select);
+
+        struct Setting_edit
+        {
+            const char* property;
+            const char* key;
+            QVariant    value;
+        };
+        const Setting_edit scalar_edits[] = {
+            {"fontAdvancePolicy", "font_advance_policy", (int)vnm_terminal::Font_advance_policy::SNAP_ADVANCE_UP},
+            {"textRendererMode", "text_renderer_mode", (int)VNM_TerminalSurface::Text_renderer_mode::GLYPH},
+            {"lcdSubpixelOrder", "lcd_subpixel_order", (int)VNM_TerminalSurface::Lcd_subpixel_order::BGR},
+            {"rowTimestampTooltipEnabled", "row_timestamp_tooltip_enabled", false},
+            {"scrollbackBufferSizeMiB", "scrollback_buffer_size_mib", 16},
+        };
+        for (const auto& scalar : scalar_edits) {
+            const auto previous_count = changes.size();
+            engine.rootContext()->setContextProperty(QStringLiteral("editedValue"), scalar.value);
+            QVERIFY(edit(QStringLiteral("preferences.%1 = editedValue")
+                .arg(QString::fromLatin1(scalar.property))));
+            QCOMPARE(changes.size(), previous_count + 1);
+            const QString key = QString::fromLatin1(scalar.key);
+            QCOMPARE(changes.last().first().toMap(), QVariantMap({{key, scalar.value}}));
+            QCOMPARE(preferences.values().value(key), scalar.value);
+        }
     }
 
     void settings_window_opens_and_edits_without_a_surface()
