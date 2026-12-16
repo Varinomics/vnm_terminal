@@ -15,19 +15,7 @@ endif()
 vnm_terminal_script_command_args(command_args)
 
 file(REMOVE "${capture_path}")
-execute_process(
-    COMMAND ${command_args}
-    RESULT_VARIABLE actual_exit_code
-    OUTPUT_VARIABLE stdout_text
-    ERROR_VARIABLE stderr_text
-)
-
-if(NOT actual_exit_code STREQUAL expected_exit_code)
-    message(FATAL_ERROR
-        "expected exit code ${expected_exit_code}, got ${actual_exit_code}\n"
-        "stdout:\n${stdout_text}\n"
-        "stderr:\n${stderr_text}")
-endif()
+vnm_terminal_script_expect_process_exit("${expected_exit_code}")
 
 if(NOT EXISTS "${capture_path}")
     message(FATAL_ERROR "capture file was not created: ${capture_path}")
