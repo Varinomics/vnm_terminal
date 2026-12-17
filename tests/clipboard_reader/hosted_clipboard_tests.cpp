@@ -13,6 +13,7 @@
 #include <QKeyEvent>
 #include <QProcess>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QTest>
 
 #ifndef NOMINMAX
@@ -35,6 +36,7 @@ namespace term = vnm_terminal::internal;
 namespace {
 
 constexpr char k_explicit_broker_text[] = "explicit broker fixture";
+constexpr char k_shortcut_address[]     = "https://example.com/clipboard-fixture";
 
 QString broker_program()
 {
@@ -62,7 +64,13 @@ bool put_clipboard_format(UINT format, const QByteArray& bytes)
     return true; // The clipboard now owns the allocation.
 }
 
-bool set_native_clipboard(HWND owner, UINT image_format, bool file_reference, bool real_text)
+QByteArray null_terminated_utf16(const QString& text)
+{
+    return QByteArray(reinterpret_cast<const char*>(text.utf16()), (text.size() + 1) * sizeof(char16_t));
+}
+
+bool set_native_clipboard(
+    HWND owner, UINT image_format, bool file_reference, bool real_text, bool shortcut_address = false)
 {
     if (!QTest::qWaitFor([owner] { return OpenClipboard(owner) != FALSE; }, 1000)) {
         qWarning("OpenClipboard failed with error %lu", GetLastError());
@@ -101,9 +109,11 @@ bool set_native_clipboard(HWND owner, UINT image_format, bool file_reference, bo
     }
     if (ok && real_text) {
         const QString text = QStringLiteral("real text \u03bb");
-        const QByteArray bytes(reinterpret_cast<const char*>(text.utf16()),
-            (text.size() + 1) * sizeof(char16_t));
-        ok = put_clipboard_format(CF_UNICODETEXT, bytes);
+        ok = put_clipboard_format(CF_UNICODETEXT, null_terminated_utf16(text));
+    }
+    if (ok && shortcut_address) {
+        ok = put_clipboard_format(RegisterClipboardFormatW(L"UniformResourceLocatorW"),
+            null_terminated_utf16(QString::fromLatin1(k_shortcut_address)));
     }
     return CloseClipboard() && ok;
 }
@@ -174,14 +184,16 @@ private slots:
         QTest::addColumn<bool>("file_reference");
         QTest::addColumn<bool>("real_text");
         QTest::addColumn<bool>("image_only");
+        QTest::addColumn<bool>("shortcut_address");
         const uint png = RegisterClipboardFormatW(L"PNG");
         QVERIFY(png != 0U);
-        QTest::newRow("empty") << 0U << false << false << false;
-        QTest::newRow("dib") << uint(CF_DIB) << false << false << true;
-        QTest::newRow("png") << png << false << false << true;
-        QTest::newRow("screenshot-file-reference") << uint(CF_DIB) << true << false << true;
-        QTest::newRow("real-text-with-image") << uint(CF_DIB) << true << true << false;
-        QTest::newRow("file-reference-only") << 0U << true << false << false;
+        QTest::newRow("empty") << 0U << false << false << false << false;
+        QTest::newRow("dib") << uint(CF_DIB) << false << false << true << false;
+        QTest::newRow("png") << png << false << false << true << false;
+        QTest::newRow("screenshot-file-reference") << uint(CF_DIB) << true << false << true << false;
+        QTest::newRow("real-text-with-image") << uint(CF_DIB) << true << true << false << false;
+        QTest::newRow("file-reference-only") << 0U << true << false << false << false;
+        QTest::newRow("url-only") << 0U << false << false << false << true;
     }
 
     void native_formats()
@@ -190,9 +202,10 @@ private slots:
         QFETCH(bool, file_reference);
         QFETCH(bool, real_text);
         QFETCH(bool, image_only);
+        QFETCH(bool, shortcut_address);
         m_clipboard_used = true;
         QVERIFY(set_native_clipboard(reinterpret_cast<HWND>(m_clipboard_owner.winId()),
-            image_format, file_reference, real_text));
+            image_format, file_reference, real_text, shortcut_address));
         QObject context;
         int completions = 0;
         int images = 0;
@@ -209,11 +222,60 @@ private slots:
             QCOMPARE(*received, QStringLiteral("real text \u03bb"));
         }
         else
+        if (shortcut_address) {
+            QCOMPARE(*received, QString::fromLatin1(k_shortcut_address));
+        }
+        else
         if (file_reference && !image_only) {
             QVERIFY(received->contains(QStringLiteral("clipboard-fixture.png")));
         }
         else {
             QVERIFY(received->isEmpty());
+        }
+    }
+
+    void contended_clipboard_data()
+    {
+        QTest::addColumn<bool>("released");
+        QTest::newRow("released-during-read") << true;
+        QTest::newRow("held-past-read") << false;
+    }
+
+    // Stands in for another application that has the clipboard open while the
+    // broker reads it. The read waits for the clipboard; one that cannot get it
+    // fails rather than returning empty or other-format text.
+    void contended_clipboard()
+    {
+        QFETCH(bool, released);
+        m_clipboard_used = true;
+        const HWND owner = reinterpret_cast<HWND>(m_clipboard_owner.winId());
+        QVERIFY(set_native_clipboard(owner, CF_DIB, true, true));
+        QObject context;
+        int completions = 0;
+        std::optional<QString> received;
+        chrome::Clipboard_cancel cancel;
+        {
+            QVERIFY(QTest::qWaitFor([owner] { return OpenClipboard(owner) != FALSE; }, 1000));
+            const auto close_clipboard = qScopeGuard([] { CloseClipboard(); });
+            cancel = chrome::read_clipboard_text_with_broker(&context,
+                [&](std::optional<QString> text) { ++completions; received = std::move(text); },
+                {}, broker_program());
+            if (released) {
+                QTest::qWait(500);
+                QCOMPARE(completions, 0);
+            }
+            else {
+                QTRY_COMPARE_WITH_TIMEOUT(completions, 1, 10000);
+            }
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(completions, 1, 10000);
+        cancel();
+        if (released) {
+            QVERIFY(received.has_value());
+            QCOMPARE(*received, QStringLiteral("real text \u03bb"));
+        }
+        else {
+            QVERIFY(!received.has_value());
         }
     }
 

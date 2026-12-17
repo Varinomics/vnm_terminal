@@ -16,6 +16,12 @@
 #include <QtGlobal>
 
 #if defined(Q_OS_WIN)
+#include <QElapsedTimer>
+#include <QList>
+#include <QMimeData>
+#include <QScopeGuard>
+#include <QUrl>
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -23,6 +29,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>
 #include <fcntl.h>
 #include <io.h>
 #endif
@@ -30,6 +37,11 @@
 #include <cstdio>
 #include <optional>
 #include <utility>
+
+#if defined(Q_OS_WIN)
+#include <cwchar>
+#include <string>
+#endif
 
 namespace vnm_terminal::terminal_app {
 
@@ -40,6 +52,12 @@ constexpr qsizetype k_clipboard_broker_maximum_bytes = 8 * 1024 * 1024;
 constexpr qsizetype k_clipboard_broker_maximum_error_bytes = 64 * 1024;
 // Exit status of a broker that read no text but found an image on the clipboard.
 constexpr int k_clipboard_broker_image_only_exit_code = 5;
+#if defined(Q_OS_WIN)
+// Half of the reader's deadline, which also covers starting the broker and
+// returning its output.
+constexpr int           k_clipboard_open_budget_ms = k_clipboard_broker_timeout_ms / 2;
+constexpr unsigned long k_clipboard_open_retry_ms  = 10;
+#endif
 
 QString internal_clipboard_read_argument()
 {
@@ -243,6 +261,7 @@ private:
     bool                         m_settled = false;
 };
 
+#if !defined(Q_OS_WIN)
 std::optional<QString> read_clipboard_text_directly()
 {
     QClipboard* clipboard = QGuiApplication::clipboard();
@@ -255,6 +274,7 @@ std::optional<QString> read_clipboard_text_directly()
 
     return clipboard->text(QClipboard::Clipboard);
 }
+#endif
 
 #if defined(Q_OS_WIN)
 // Windows synthesizes the Unicode, ANSI and OEM text formats from one another,
@@ -266,6 +286,132 @@ bool clipboard_holds_image_without_text()
     static const UINT png_format = RegisterClipboardFormatW(L"PNG");
     return !IsClipboardFormatAvailable(CF_UNICODETEXT) &&
         (IsClipboardFormatAvailable(CF_DIB) || IsClipboardFormatAvailable(png_format));
+}
+
+// Clipboard listeners, such as Qt applications refreshing their paste actions,
+// remote desktop and device sync agents and the clipboard history service,
+// open the clipboard for a moment whenever it changes. OpenClipboard fails
+// instead of waiting for them, and Windows reports no release, so retry.
+bool open_clipboard()
+{
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (!OpenClipboard(nullptr)) {
+        if (elapsed.hasExpired(k_clipboard_open_budget_ms)) {
+            return false;
+        }
+        QThread::msleep(k_clipboard_open_retry_ms);
+    }
+    return true;
+}
+
+// Copies one format from the open clipboard. Nullopt means the clipboard owner
+// did not supply data for a format it announced.
+std::optional<QByteArray> open_clipboard_data(UINT format)
+{
+    const HANDLE memory = GetClipboardData(format);
+    const void* data = memory ? GlobalLock(memory) : nullptr;
+    if (data == nullptr) {
+        return std::nullopt;
+    }
+    QByteArray bytes(static_cast<const char*>(data), static_cast<qsizetype>(GlobalSize(memory)));
+    GlobalUnlock(memory);
+    return bytes;
+}
+
+QString wide_string(const QByteArray& data)
+{
+    const auto* characters = reinterpret_cast<const wchar_t*>(data.constData());
+    return QString::fromWCharArray(characters,
+        static_cast<qsizetype>(wcsnlen(characters, static_cast<std::size_t>(data.size()) / sizeof(wchar_t))));
+}
+
+// Renders the open clipboard as QClipboard::text() does: Unicode text with
+// CRLF line ends normalized, otherwise the URLs of a file list, otherwise an
+// Internet shortcut address. Nullopt means the clipboard owner did not supply
+// data for a format it announced.
+std::optional<QString> read_open_clipboard_text()
+{
+    static const UINT wide_url_format = RegisterClipboardFormatW(L"UniformResourceLocatorW");
+    static const UINT ansi_url_format = RegisterClipboardFormatW(L"UniformResourceLocator");
+    if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+        const std::optional<QByteArray> data = open_clipboard_data(CF_UNICODETEXT);
+        if (!data.has_value()) {
+            return std::nullopt;
+        }
+        QString text = wide_string(*data);
+        text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+        return text;
+    }
+
+    QList<QUrl> urls;
+    if (IsClipboardFormatAvailable(CF_HDROP)) {
+        const auto drop = static_cast<HDROP>(GetClipboardData(CF_HDROP));
+        if (drop == nullptr) {
+            return std::nullopt;
+        }
+        const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        for (UINT index = 0; index < count; ++index) {
+            std::wstring path(DragQueryFileW(drop, index, nullptr, 0) + 1, L'\0');
+            const UINT length = DragQueryFileW(drop, index, path.data(), static_cast<UINT>(path.size()));
+            urls.append(QUrl::fromLocalFile(QString::fromWCharArray(path.data(), length)));
+        }
+    }
+    else
+    if (IsClipboardFormatAvailable(wide_url_format)) {
+        const std::optional<QByteArray> data = open_clipboard_data(wide_url_format);
+        if (!data.has_value()) {
+            return std::nullopt;
+        }
+        urls.append(QUrl(wide_string(*data)));
+    }
+    else
+    if (IsClipboardFormatAvailable(ansi_url_format)) {
+        const std::optional<QByteArray> data = open_clipboard_data(ansi_url_format);
+        if (!data.has_value()) {
+            return std::nullopt;
+        }
+        const qsizetype length = static_cast<qsizetype>(
+            qstrnlen(data->constData(), static_cast<std::size_t>(data->size())));
+        urls.append(QUrl(QString::fromLocal8Bit(data->constData(), length)));
+    }
+    else {
+        return QString();
+    }
+    // QMimeData joins the URLs into text exactly as QClipboard does.
+    QMimeData references;
+    references.setUrls(urls);
+    return references.text();
+}
+
+std::optional<QString> read_windows_clipboard_text(bool& image_only)
+{
+    // The format probe needs no open clipboard, so an image paste does not wait
+    // for other applications to release it.
+    image_only = clipboard_holds_image_without_text();
+    if (image_only) {
+        return QString();
+    }
+    if (!open_clipboard()) {
+        write_diagnostic(
+            Diagnostic_level::DEBUG_WARNING,
+            QStringLiteral("vnm_terminal: another application kept the clipboard open"));
+        return std::nullopt;
+    }
+    const auto close_clipboard = qScopeGuard([] { CloseClipboard(); });
+    // Repeat the probe while the clipboard is open, so that it and the text
+    // describe the same contents.
+    image_only = clipboard_holds_image_without_text();
+    if (image_only) {
+        return QString();
+    }
+    std::optional<QString> text = read_open_clipboard_text();
+    if (!text.has_value()) {
+        write_diagnostic(
+            Diagnostic_level::DEBUG_WARNING,
+            QStringLiteral("vnm_terminal: the clipboard owner did not supply its announced text"));
+    }
+    return text;
 }
 #endif
 
@@ -291,17 +437,24 @@ bool clipboard_broker_mode_requested(const QStringList& arguments)
 
 int run_clipboard_text_broker(int argc, char** argv)
 {
-    QGuiApplication app(argc, argv);
     if (!set_standard_output_binary()) {
         return 3;
     }
 #if defined(Q_OS_WIN)
-    if (clipboard_holds_image_without_text()) {
+    // Qt's clipboard gives up after a few attempts and then reports empty or
+    // other-format text as success, so the Windows broker reads the clipboard
+    // itself and needs no Qt application.
+    static_cast<void>(argc);
+    static_cast<void>(argv);
+    bool image_only = false;
+    const std::optional<QString> text = read_windows_clipboard_text(image_only);
+    if (image_only) {
         return k_clipboard_broker_image_only_exit_code;
     }
-#endif
-
+#else
+    QGuiApplication app(argc, argv);
     const std::optional<QString> text = read_clipboard_text_directly();
+#endif
     if (!text.has_value()) {
         return 2;
     }
