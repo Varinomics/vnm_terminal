@@ -217,6 +217,48 @@ private slots:
         }
     }
 
+    void contended_clipboard_data()
+    {
+        QTest::addColumn<bool>("released");
+        QTest::newRow("released-during-read") << true;
+        QTest::newRow("held-past-read") << false;
+    }
+
+    // Stands in for another application that has the clipboard open while the
+    // broker reads it. The read waits for the clipboard; one that cannot get it
+    // fails rather than returning empty or other-format text.
+    void contended_clipboard()
+    {
+        QFETCH(bool, released);
+        m_clipboard_used = true;
+        const HWND owner = reinterpret_cast<HWND>(m_clipboard_owner.winId());
+        QVERIFY(set_native_clipboard(owner, CF_DIB, true, true));
+        QVERIFY(QTest::qWaitFor([owner] { return OpenClipboard(owner) != FALSE; }, 1000));
+        QObject context;
+        int completions = 0;
+        std::optional<QString> received;
+        const auto cancel = chrome::read_clipboard_text_with_broker(&context,
+            [&](std::optional<QString> text) { ++completions; received = std::move(text); },
+            {}, broker_program());
+        if (released) {
+            QTest::qWait(500);
+            QCOMPARE(completions, 0);
+            QVERIFY(CloseClipboard());
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(completions, 1, 10000);
+        if (!released) {
+            QVERIFY(CloseClipboard());
+        }
+        cancel();
+        if (released) {
+            QVERIFY(received.has_value());
+            QCOMPARE(*received, QStringLiteral("real text \u03bb"));
+        }
+        else {
+            QVERIFY(!received.has_value());
+        }
+    }
+
     void installed_surface_paste_data()
     {
         QTest::addColumn<bool>("real_text");

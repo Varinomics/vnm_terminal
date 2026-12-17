@@ -234,6 +234,9 @@ target_link_libraries(vnm_terminal_app_support
         vnm_qml_chrome::vnm_qml_chrome
         vnm::fonts
 )
+if(WIN32)
+    target_link_libraries(vnm_terminal_app_support PRIVATE shell32)
+endif()
 add_library(
     vnm_terminal::vnm_terminal_app_support
     ALIAS vnm_terminal_app_support)
