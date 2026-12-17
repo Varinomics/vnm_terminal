@@ -27,18 +27,7 @@ if(NOT clear_exit_code STREQUAL "0")
         "stderr:\n${clear_stderr}")
 endif()
 
-execute_process(
-    COMMAND ${command_args}
-    RESULT_VARIABLE actual_exit_code
-    OUTPUT_VARIABLE stdout_text
-    ERROR_VARIABLE stderr_text
-)
-if(NOT actual_exit_code STREQUAL "0")
-    message(FATAL_ERROR
-        "expected exit code 0, got ${actual_exit_code}\n"
-        "stdout:\n${stdout_text}\n"
-        "stderr:\n${stderr_text}")
-endif()
+vnm_terminal_script_expect_process_exit(0)
 
 execute_process(
     COMMAND

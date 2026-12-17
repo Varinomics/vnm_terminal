@@ -112,19 +112,7 @@ file(REMOVE "${metrics_path}")
 if(DEFINED profile_text_path AND NOT profile_text_path STREQUAL "")
     file(REMOVE "${profile_text_path}")
 endif()
-execute_process(
-    COMMAND ${command_args}
-    RESULT_VARIABLE actual_exit_code
-    OUTPUT_VARIABLE stdout_text
-    ERROR_VARIABLE stderr_text
-)
-
-if(NOT actual_exit_code STREQUAL "0")
-    message(FATAL_ERROR
-        "expected exit code 0, got ${actual_exit_code}\n"
-        "stdout:\n${stdout_text}\n"
-        "stderr:\n${stderr_text}")
-endif()
+vnm_terminal_script_expect_process_exit(0)
 
 if(NOT EXISTS "${metrics_path}")
     message(FATAL_ERROR "metrics JSON was not created: ${metrics_path}")

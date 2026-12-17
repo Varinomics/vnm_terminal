@@ -113,3 +113,19 @@ function(vnm_terminal_validate_positive_int32 option_name option_value)
         message(FATAL_ERROR "${option_name} must be an integer in 1..2147483647")
     endif()
 endfunction()
+
+# Runs command_args from the caller's scope; leaves stdout_text and stderr_text there for checks.
+macro(vnm_terminal_script_expect_process_exit expected_code)
+    execute_process(
+        COMMAND ${command_args}
+        RESULT_VARIABLE actual_exit_code
+        OUTPUT_VARIABLE stdout_text
+        ERROR_VARIABLE stderr_text
+    )
+    if(NOT actual_exit_code STREQUAL "${expected_code}")
+        message(FATAL_ERROR
+            "expected exit code ${expected_code}, got ${actual_exit_code}\n"
+            "stdout:\n${stdout_text}\n"
+            "stderr:\n${stderr_text}")
+    endif()
+endmacro()
