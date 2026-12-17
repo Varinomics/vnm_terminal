@@ -323,6 +323,9 @@ target_compile_definitions(vnm_terminal_codex_command_environment PRIVATE
     VNM_TERMINAL_CODEX_COMMANDS_DIR="${vnm_terminal_codex_commands_dir}")
 set_target_properties(vnm_terminal_codex_command_environment PROPERTIES AUTOMOC OFF)
 vnm_terminal_add_target_test(vnm_terminal_codex_command_environment)
+# On Windows a run starts more than twenty PowerShell hosts, each taking most of
+# a second on a busy workstation.
+set_tests_properties(vnm_terminal_codex_command_environment PROPERTIES TIMEOUT 120)
 
 add_executable(vnm_terminal_portable_launcher_text
     terminal_app/portable_launcher_text_tests.cpp

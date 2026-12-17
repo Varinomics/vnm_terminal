@@ -459,6 +459,9 @@ void run_tests()
 
 #if defined(Q_OS_WIN)
     environment.insert("PATHEXT", ".COM;.EXE;.BAT;.CMD");
+    // cmd searches its current directory before PATH unless this variable is set,
+    // and the current-directory launch below relies on that default lookup.
+    environment.remove("NoDefaultCurrentDirectoryInExePath");
     for (const QString& name : QStringList{"codex", "codex-pet"}) {
         write_file(fixture.filePath(name), "#!/bin/sh\nexit 93\n");
         write_powershell_fixture(fixture.filePath(name + ".ps1"), executable);
