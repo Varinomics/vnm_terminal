@@ -5,22 +5,23 @@
 #include <QByteArray>
 #include <QClipboard>
 #include <QCoreApplication>
-#include <QElapsedTimer>
 #include <QGuiApplication>
-#include <QList>
-#include <QMimeData>
 #include <QObject>
 #include <QPointer>
 #include <QProcess>
-#include <QScopeGuard>
 #include <QString>
 #include <QStringDecoder>
 #include <QThread>
 #include <QTimer>
-#include <QUrl>
 #include <QtGlobal>
 
 #if defined(Q_OS_WIN)
+#include <QElapsedTimer>
+#include <QList>
+#include <QMimeData>
+#include <QScopeGuard>
+#include <QUrl>
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -34,10 +35,13 @@
 #endif
 
 #include <cstdio>
-#include <cwchar>
 #include <optional>
-#include <string>
 #include <utility>
+
+#if defined(Q_OS_WIN)
+#include <cwchar>
+#include <string>
+#endif
 
 namespace vnm_terminal::terminal_app {
 
@@ -301,46 +305,93 @@ bool open_clipboard()
     return true;
 }
 
+// Copies one format from the open clipboard. Nullopt means the clipboard owner
+// did not supply data for a format it announced.
+std::optional<QByteArray> open_clipboard_data(UINT format)
+{
+    const HANDLE memory = GetClipboardData(format);
+    const void* data = memory ? GlobalLock(memory) : nullptr;
+    if (data == nullptr) {
+        return std::nullopt;
+    }
+    QByteArray bytes(static_cast<const char*>(data), static_cast<qsizetype>(GlobalSize(memory)));
+    GlobalUnlock(memory);
+    return bytes;
+}
+
+QString wide_string(const QByteArray& data)
+{
+    const auto* characters = reinterpret_cast<const wchar_t*>(data.constData());
+    return QString::fromWCharArray(characters,
+        static_cast<qsizetype>(wcsnlen(characters, static_cast<std::size_t>(data.size()) / sizeof(wchar_t))));
+}
+
 // Renders the open clipboard as QClipboard::text() does: Unicode text with
-// CRLF line ends normalized, otherwise the URLs of referenced files. Nullopt
-// means the clipboard owner did not supply data for a format it announced.
+// CRLF line ends normalized, otherwise the URLs of a file list, otherwise an
+// Internet shortcut address. Nullopt means the clipboard owner did not supply
+// data for a format it announced.
 std::optional<QString> read_open_clipboard_text()
 {
+    static const UINT wide_url_format = RegisterClipboardFormatW(L"UniformResourceLocatorW");
+    static const UINT ansi_url_format = RegisterClipboardFormatW(L"UniformResourceLocator");
     if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
-        const HANDLE memory = GetClipboardData(CF_UNICODETEXT);
-        const auto* characters = memory ? static_cast<const wchar_t*>(GlobalLock(memory)) : nullptr;
-        if (characters == nullptr) {
+        const std::optional<QByteArray> data = open_clipboard_data(CF_UNICODETEXT);
+        if (!data.has_value()) {
             return std::nullopt;
         }
-        QString text = QString::fromWCharArray(characters,
-            static_cast<qsizetype>(wcsnlen(characters, GlobalSize(memory) / sizeof(wchar_t))));
-        GlobalUnlock(memory);
+        QString text = wide_string(*data);
         text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
         return text;
     }
+
+    QList<QUrl> urls;
     if (IsClipboardFormatAvailable(CF_HDROP)) {
         const auto drop = static_cast<HDROP>(GetClipboardData(CF_HDROP));
         if (drop == nullptr) {
             return std::nullopt;
         }
-        QList<QUrl> files;
         const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
         for (UINT index = 0; index < count; ++index) {
             std::wstring path(DragQueryFileW(drop, index, nullptr, 0) + 1, L'\0');
             const UINT length = DragQueryFileW(drop, index, path.data(), static_cast<UINT>(path.size()));
-            files.append(QUrl::fromLocalFile(QString::fromWCharArray(path.data(), length)));
+            urls.append(QUrl::fromLocalFile(QString::fromWCharArray(path.data(), length)));
         }
-        // QMimeData joins the URLs into text exactly as QClipboard does.
-        QMimeData references;
-        references.setUrls(files);
-        return references.text();
     }
-    return QString();
+    else
+    if (IsClipboardFormatAvailable(wide_url_format)) {
+        const std::optional<QByteArray> data = open_clipboard_data(wide_url_format);
+        if (!data.has_value()) {
+            return std::nullopt;
+        }
+        urls.append(QUrl(wide_string(*data)));
+    }
+    else
+    if (IsClipboardFormatAvailable(ansi_url_format)) {
+        const std::optional<QByteArray> data = open_clipboard_data(ansi_url_format);
+        if (!data.has_value()) {
+            return std::nullopt;
+        }
+        const qsizetype length = static_cast<qsizetype>(
+            qstrnlen(data->constData(), static_cast<std::size_t>(data->size())));
+        urls.append(QUrl(QString::fromLocal8Bit(data->constData(), length)));
+    }
+    else {
+        return QString();
+    }
+    // QMimeData joins the URLs into text exactly as QClipboard does.
+    QMimeData references;
+    references.setUrls(urls);
+    return references.text();
 }
 
-// One open session gives the image check and the text the same contents.
 std::optional<QString> read_windows_clipboard_text(bool& image_only)
 {
+    // The format probe needs no open clipboard, so an image paste does not wait
+    // for other applications to release it.
+    image_only = clipboard_holds_image_without_text();
+    if (image_only) {
+        return QString();
+    }
     if (!open_clipboard()) {
         write_diagnostic(
             Diagnostic_level::DEBUG_WARNING,
@@ -348,6 +399,8 @@ std::optional<QString> read_windows_clipboard_text(bool& image_only)
         return std::nullopt;
     }
     const auto close_clipboard = qScopeGuard([] { CloseClipboard(); });
+    // Repeat the probe while the clipboard is open, so that it and the text
+    // describe the same contents.
     image_only = clipboard_holds_image_without_text();
     if (image_only) {
         return QString();

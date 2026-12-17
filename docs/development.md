@@ -145,14 +145,15 @@ Link `vnm_terminal::vnm_terminal_app_support`, include
 `<vnm_terminal/app_support/clipboard_reader.h>`, and call
 `install_hosted_clipboard_reader(surface)` when creating each terminal surface.
 Deploy the `vnm_terminal_clipboard_broker` target beside the executable that
-hosts the surface. The helper needs that host's Qt platform-plugin deployment
-and `qt.conf` paths. Both the reader and helper build with
+hosts the surface. The helper reads the clipboard through the Windows API and
+loads only the Qt libraries it links, so it needs no Qt platform plugin or
+`qt.conf`. Both the reader and helper build with
 `VNM_TERMINAL_BUILD_STANDALONE_APP=OFF`.
 
 Hosts with independently deployed Qt layouts must give their broker a distinct
 output filename and pass its program path to `install_hosted_clipboard_reader`.
-This keeps each host's broker and embedded Qt paths under its own deployment
-ownership when the hosts share a runtime directory.
+This keeps each host's broker and the Qt libraries it loads under its own
+deployment ownership when the hosts share a runtime directory.
 
 The helper reads the local clipboard outside the GUI process. Real text takes
 precedence over an image; an image without a Windows text format sends Alt+V,
