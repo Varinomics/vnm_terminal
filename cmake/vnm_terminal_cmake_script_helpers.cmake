@@ -114,6 +114,7 @@ function(vnm_terminal_validate_positive_int32 option_name option_value)
     endif()
 endfunction()
 
+# Runs command_args from the caller's scope; leaves stdout_text and stderr_text there for checks.
 macro(vnm_terminal_script_expect_process_exit expected_code)
     execute_process(
         COMMAND ${command_args}
